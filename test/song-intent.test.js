@@ -46,6 +46,23 @@ test("does not mistake questions and idioms for playback", () => {
   assert.equal(detectSongIntent("תשימי לב לשיר"), null);
 });
 
+test("recognizes additional spoken playback requests without changing song handling", () => {
+  assert.deepEqual(detectSongIntent("תפעיל לי את השיר של ישי ריבו"), {
+    name: "ישי ריבו",
+    recommendation: false
+  });
+  assert.deepEqual(detectSongIntent("תשמיע לי שיר"), {
+    name: null,
+    recommendation: true
+  });
+  assert.deepEqual(detectSongIntent("שים לי מוזיקה"), {
+    name: null,
+    recommendation: true
+  });
+  assert.equal(detectSongIntent("תפעיל מצב טיסה"), null);
+  assert.equal(detectSongIntent("תשים לב"), null);
+});
+
 test("recognizes explicit recommendations separately from named songs", () => {
   assert.deepEqual(detectSongIntent("תבחר לי שיר"), {
     name: null,

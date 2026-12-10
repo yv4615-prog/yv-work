@@ -312,24 +312,45 @@ function createAssistantTools(deps) {
   };
   
   // מבקש מהמודל תשובה מובנית ב-JSON: תשובה קולית, רמה משוערת, וטעויות
-  async function callPracticeTutor({ key, systemInstruction, history, userText }) {
+  async function callPracticeTutor({ key, keys = [], systemInstruction, history, userText }) {
     const contents = [
       ...history.map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] })),
       { role: "user", parts: [{ text: userText }] }
     ];
-    const response = await axios.post(
-      `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_DEFAULT_MODEL}:generateContent`,
-      {
-        systemInstruction: { parts: [{ text: systemInstruction }] },
-        contents,
-        generationConfig: { responseMimeType: "application/json" }
-      },
-      { headers: { "Content-Type": "application/json", "x-goog-api-key": key }, timeout: 15000 }
-    );
+    const candidates = [...new Set([key, ...keys].filter((value) => typeof value === "string" && value.trim()))];
+    if (!candidates.length) throw new Error("No Gemini API key is configured for practice");
+    let response = null;
+    let lastError = null;
+    for (const apiKey of candidates) {
+      try {
+        response = await axios.post(
+          `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_DEFAULT_MODEL}:generateContent`,
+          {
+            systemInstruction: { parts: [{ text: systemInstruction }] },
+            contents,
+            generationConfig: { responseMimeType: "application/json" }
+          },
+          { headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey }, timeout: 15000 }
+        );
+        break;
+      } catch (error) {
+        lastError = error;
+        const status = Number(error?.response?.status || 0);
+        const retryable = !status || status === 401 || status === 403 || status === 408 || status === 429 || status >= 500;
+        if (!retryable) throw error;
+      }
+    }
+    if (!response) throw lastError || new Error("All configured Gemini keys failed");
     const raw = (response.data?.candidates?.[0]?.content?.parts || []).map((p) => p.text || "").join("").trim();
+    const candidate = raw.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
     try {
-      return JSON.parse(raw);
+      return JSON.parse(candidate);
     } catch (_) {
+      const first = candidate.indexOf("{");
+      const last = candidate.lastIndexOf("}");
+      if (first >= 0 && last > first) {
+        try { return JSON.parse(candidate.slice(first, last + 1)); } catch (_) {}
+      }
       return { reply: raw, level: null, mistakes: [] };
     }
   }
@@ -455,7 +476,7 @@ function createAssistantTools(deps) {
     return "נשמע שאתה במצב קשה. אם אתה בסכנה עכשיו, התקשר מיד ל-101 לאמבולנס, ל-100 למשטרה או ל-102 לכיבוי. לתמיכה רגשית אפשר לפנות לערן בטלפון 1201 בכל שעה. אני מערכת קולית ולא יכול להחליף עזרה אנושית. אם אתה רוצה, תספר לי מה קורה";
   }
   
-  const CONSENT_QUESTION = "לפני שנתחיל, ההקלטה הקולית נשלחת לשירות חיצוני בשם Deepgram כדי להפוך אותה לטקסט ולזהות את תשובתך. אם תאשר, הטקסט עשוי להישלח גם לספקי AI חיצוניים והשיחות, הזיכרון האישי, העדפותיך והמשימות שתבקש לשמור יישמרו בשרת Supabase כדי לאפשר המשכיות בין שיחות. אפשר לבקש למחוק את הנתונים בכל עת. האם אתה מאשר? אמור כן או לא";
+  const CONSENT_QUESTION = "לפני שנתחיל, חשוב לדעת: ההקלטה הקולית מומרת לטקסט, והמידע שתבחר לשתף עשוי לעבור עיבוד באמצעות שירותים חיצוניים. כדי לאפשר המשכיות, חלק מפרטי השיחות, ההעדפות והמשימות שתבקש לשמור עשויים להישמר במערכת. אפשר לבקש למחוק את המידע השמור בכל עת. האם אתה מסכים? אמור כן או לא";
   const consentPending = createBoundedTtlMap({ maxEntries: 10000, ttlMs: 30 * 60 * 1000 });
   
   // Consent classification is isolated and unit-tested in utils/consent-answer.js.

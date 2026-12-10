@@ -22,6 +22,20 @@ test("parses relative weeks", () => {
   const parsed = parseHebrewDateTime("בעוד שבועיים", new Date("2026-12-07T12:00:00Z"));
   assert.equal(parsed.local.day, 21);
 });
+test("parses relative days and months after Hebrew final-letter normalization", () => {
+  const now = new Date("2026-12-07T12:00:00Z");
+  assert.equal(parseHebrewDateTime("בעוד 3 ימים", now).local.day, 10);
+  assert.equal(parseHebrewDateTime("בעוד 3 חודשים", now).local.month, 3);
+  assert.equal(parseHebrewDateTime("בעוד חודשיים", now).local.month, 2);
+});
+test("parses Sunday after Hebrew final-letter normalization", () => {
+  const parsed = parseHebrewDateTime("ביום ראשון", new Date("2026-12-07T12:00:00Z"));
+  assert.equal(parsed.local.day, 13);
+});
+test("rejects impossible calendar dates instead of rolling them into another month", () => {
+  const parsed = parseHebrewDateTime("תזכיר לי ב 31/02/2027", new Date("2026-12-07T12:00:00Z"));
+  assert.equal(parsed.needsDate, true);
+});
 test("does not invent a date when none was spoken", () => {
   const parsed = parseHebrewDateTime("תזכיר לי לבדוק את האתר", new Date("2026-12-07T12:00:00Z"));
   assert.equal(parsed.needsDate, true);

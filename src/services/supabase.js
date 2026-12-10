@@ -729,7 +729,8 @@ async function deleteUserData(phone) {
     http.delete("/bot_sessions", { params: { phone: `eq.${phone}` } }),
     http.delete("/language_progress", { params: { phone: `eq.${phone}` } }),
     http.delete("/memory_facts", { params: { phone: `eq.${phone}` } }),
-    http.delete("/user_tasks", { params: { phone: `eq.${phone}` } })
+    http.delete("/user_tasks", { params: { phone: `eq.${phone}` } }),
+    http.delete("/song_favorites", { params: { phone: `eq.${phone}` } })
   ]);
   return results.every(result => result.status === "fulfilled");
 }
