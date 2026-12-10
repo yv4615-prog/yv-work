@@ -2,6 +2,7 @@
 
 const crypto = require("crypto");
 const { createBoundedTtlMap } = require("../utils/runtime");
+const { extractLastFourDigits } = require("../utils/admin-followup");
 
 function createContextService({ axios, supabase, safeErrorMeta, rankSemanticMemories, callGeminiSimple, fastModel }) {
   // Creates a short topic-only memory, never a replay of the caller's original wording.
@@ -179,7 +180,7 @@ function createAssistantTools(deps) {
   };
   
   // "שתיים שתיים שלוש" או "2 2 3" -> "223"
-  const SPOKEN_DIGITS = { אפס: "0", אחת: "1", אחד: "1", שתיים: "2", שניים: "2", שתי: "2", שלוש: "3", ארבע: "4", חמש: "5", שש: "6", שבע: "7", שמונה: "8", תשע: "9" };
+  const SPOKEN_DIGITS = { אפס: "0", אחת: "1", אחד: "1", שתיים: "2", שניים: "2", שתי: "2", שלוש: "3", ארבע: "4", ארבעה: "4", חמש: "5", שש: "6", שבע: "7", שמונה: "8", תשע: "9" };
   function spokenToDigits(text) {
     const map = Object.fromEntries(Object.entries(SPOKEN_DIGITS).map(([word, digit]) => [normalizeText(word), digit]));
     return normalizeText(text).split(" ").map((w) => map[w] ?? w).join("").replace(/\D/g, "");
@@ -520,12 +521,27 @@ function createAssistantTools(deps) {
     console.log("🛠️ [Admin] התקבלה פקודת מנהל");
     const has = (...phrases) => phrases.some((p) => fuzzyIncludes(norm, normalizeText(p)));
     const digitsInUtterance = spokenToDigits(norm);
+    const recentCallsReply = async (last4) => {
+      const rows = await supabase.recentLogsByLast4(last4);
+      if (!rows.length) return `לא נמצאו שיחות למספר שמסתיים ב ${last4.split("").join(" ")}`;
+      return rows.map((r, i) => `${i + 1}. שאלה ${r.question} תשובה ${String(r.answer || "").slice(0, 80)}`).join(". ");
+    };
   
     // פעולה שממתינה למספר טלפון או לאישור
     if (session.adminPending && Date.now() < session.adminPending.expires) {
       const pending = session.adminPending;
       session.adminPending = null;
   
+      if (pending.action === "recent_calls_last4") {
+        if (has("בטל", "ביטול")) return "הפעולה בוטלה";
+        const last4 = extractLastFourDigits(digitsInUtterance);
+        if (!last4) {
+          session.adminPending = { ...pending, expires: Date.now() + 60000 };
+          return "לא זיהיתי ארבע ספרות. אמור את ארבע הספרות האחרונות של המספר";
+        }
+        return recentCallsReply(last4);
+      }
+
       if (pending.action === "delete") {
         if (has("אשר")) {
           const deleted = await supabase.deleteUserData(pending.phone);
@@ -576,11 +592,12 @@ function createAssistantTools(deps) {
     }
   
     if (has("שיחות אחרונות")) {
-      const last4 = digitsInUtterance.slice(-4);
-      if (last4.length < 4) return "אמור ארבע ספרות אחרונות של המספר";
-      const rows = await supabase.recentLogsByLast4(last4);
-      if (!rows.length) return `לא נמצאו שיחות למספר שמסתיים ב ${last4.split("").join(" ")}`;
-      return rows.map((r, i) => `${i + 1}. שאלה ${r.question} תשובה ${String(r.answer || "").slice(0, 80)}`).join(". ");
+      const last4 = extractLastFourDigits(digitsInUtterance);
+      if (!last4) {
+        session.adminPending = { action: "recent_calls_last4", expires: Date.now() + 60000 };
+        return "אמור ארבע ספרות אחרונות של המספר";
+      }
+      return recentCallsReply(last4);
     }
   
     if (has("שגיאות אחרונות", "שגיאות")) {

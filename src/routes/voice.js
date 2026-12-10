@@ -24,7 +24,7 @@ function createVoiceHandler(deps) {
     shouldUseSemanticRecall, parseInitiativeMarker, classifyInitiativeFeedback, buildInitiativeMarker,
     selectProactiveProject, detectRecurringIssue, inferExplicitProjectStatus, detectExplicitPreferences,
     greetingFor, parseTaskRequest, parseHebrewDateTime, TOOL_DECLARATIONS,
-    ADMIN_PHONE, ADMIN_PASSWORD, processedCalls, conversationHistory, localBannedUsers,
+    ADMIN_PHONE, ADMIN_PHONES = ADMIN_PHONE ? [ADMIN_PHONE] : [], ADMIN_PASSWORD, processedCalls, conversationHistory, localBannedUsers,
     AI_BUDGET_MS, GEMINI_DEFAULT_MODEL, GEMINI_FAST_MODEL, GEMINI_SMART_MODEL,
     buildCallerAudioId, isTopicRecallQuestion, extractAfterTrigger, extractTopicKeywords,
     checkRateLimit, normalizeText, classifyConversationControl, buildConversationGuidance,
@@ -80,7 +80,7 @@ function createVoiceHandler(deps) {
       const token = params.token || params.TOKEN || params.ApiToken || params.SessionToken || process.env.YM_API_TOKEN;
       const userPhone = normalizePhone(params.ApiPhone || params.phone);
       if (!userPhone) return sendYemotTtsResponse(res, "לא זיהיתי מספר טלפון תקין. נא לפנות למנהל המערכת", "1");
-      const isAdminUser = Boolean(ADMIN_PHONE) && userPhone === ADMIN_PHONE;
+      const isAdminUser = ADMIN_PHONES.includes(userPhone);
       const targetReturnFolder = "1";
       const audioTargetFolder = process.env.TARGET_AUDIO_FOLDER || "1";
       const callId = params.ApiCallId || params.ApiYFCallId;
@@ -979,6 +979,7 @@ function createVoiceHandler(deps) {
       );
       systemInstruction += buildConversationGuidance(transcribedText);
       systemInstruction += "\n\nחוויית שיחה קולית: דבר בעברית טבעית ומדוברת, בלי Markdown, טבלאות או כותרות. אל תפתח כל תשובה בברכה. אל תסיים בשאלת המשך אוטומטית; שאל רק אם חסר פרט מהותי כדי לענות או לבצע פעולה.";
+      systemInstruction += "\\n\\nהבנת רצף השיחה: התייחס להיסטוריית השיחה האחרונה ולא רק להקלטה הנוכחית. תשובה קצרה, מספר, תיקון, כינוי או כמה מילים בודדות עשויים להיות המשך ישיר לשאלה או לפעולה שהעלית קודם. כאשר יש הקשר ברור, חבר אותם לבקשה הקודמת והמשך ממנה במקום להתחיל נושא חדש. תן עדיפות לשאלה האחרונה שעדיין ממתינה לתשובת המשתמש. אל תנחש כאשר יש כמה פירושים סבירים; שאל שאלה קצרה אחת להבהרה. אל תבצע פעולה רגישה או בלתי הפיכה על סמך הקשר עמום.";
       let facts = [];
       let memoryFactsStatus = "ok";
       let acceptedInitiativeContext = null;

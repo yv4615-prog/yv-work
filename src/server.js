@@ -97,7 +97,13 @@ app.use((req, res, next) => {
   next();
 });
 
-const ADMIN_PHONE = normalizePhone(process.env.ADMIN_PHONE);
+const ADMIN_PHONES = [...new Set([
+  process.env.ADMIN_PHONE,
+  process.env.ADMIN_PHONE_2,
+  process.env.ADMIN_PHONES
+].flatMap((value) => String(value || "").split(",")).map(normalizePhone).filter(Boolean))];
+// Keep the original single-admin value available for integrations that still expect it.
+const ADMIN_PHONE = ADMIN_PHONES[0] || "";
 const ADMIN_PASSWORD = (process.env.ADMIN_PASSWORD || "").replace(/\s+/g, "");
 const processedCalls = createIdempotencyGuard({ ttlMs: 2 * 60 * 1000, maxEntries: 20000 });
 // Serialize stateful requests from the same caller while allowing different callers to run concurrently.
@@ -290,7 +296,7 @@ const { handleAudioRequest } = createVoiceHandler({
   shouldUseSemanticRecall, parseInitiativeMarker, classifyInitiativeFeedback, buildInitiativeMarker,
   selectProactiveProject, detectRecurringIssue, inferExplicitProjectStatus, detectExplicitPreferences,
   greetingFor, parseTaskRequest, parseHebrewDateTime, TOOL_DECLARATIONS,
-  ADMIN_PHONE, ADMIN_PASSWORD, processedCalls, conversationHistory, localBannedUsers,
+  ADMIN_PHONE, ADMIN_PHONES, ADMIN_PASSWORD, processedCalls, conversationHistory, localBannedUsers,
   AI_BUDGET_MS, GEMINI_DEFAULT_MODEL, GEMINI_FAST_MODEL, GEMINI_SMART_MODEL,
   buildCallerAudioId, isTopicRecallQuestion, extractAfterTrigger, extractTopicKeywords,
   checkRateLimit, normalizeText, classifyConversationControl, buildConversationGuidance,
