@@ -1,5 +1,7 @@
 "use strict";
 
+const { detectSpeechLanguage } = require("../utils/speech-language");
+
 // Returns the current hour in Israel time for context-aware greetings.
 function israelParts() {
   const parts = new Intl.DateTimeFormat("en-GB", {
@@ -349,15 +351,33 @@ function createVoiceHandler(deps) {
         const sttStart = Date.now();
         try {
           console.log(`🎧 [Deepgram] שולח אודיו (${audioBuffer.byteLength} bytes) לתמלול...`);
+          const deepgramParams = new URLSearchParams({
+            model: "nova-3",
+            language: "multi",
+            smart_format: "true"
+          });
+          // Bias automatic detection toward the only two conversation languages we need.
+          deepgramParams.append("language_hint", "he");
+          deepgramParams.append("language_hint", "en");
+          if (userSession.isAdminAuthenticated) {
+            ADMIN_KEYTERMS.forEach((term) => deepgramParams.append("keyterm", term));
+          }
+          if (consentPending.has(userPhone)) {
+            ["כן", "לא", "מאשר"].forEach((term) => deepgramParams.append("keyterm", term));
+          }
           const dgResponse = await axios.post(
-            `https://api.deepgram.com/v1/listen?language=${userSession.language}&model=nova-3&smart_format=true${userSession.isAdminAuthenticated ? ADMIN_KEYTERMS.map((k) => `&keyterm=${encodeURIComponent(k)}`).join("") : ""}${consentPending.has(userPhone) ? ["כן", "לא", "מאשר"].map((k) => `&keyterm=${encodeURIComponent(k)}`).join("") : ""}`,
+            `https://api.deepgram.com/v1/listen?${deepgramParams.toString()}`,
             audioBuffer,
             {
               headers: { Authorization: `Token ${deepgramApiKey}`, "Content-Type": "audio/wav" },
               timeout: 10000
             }
           );
-          transcribedText = (dgResponse.data?.results?.channels?.[0]?.alternatives?.[0]?.transcript || "").trim();
+          const alternative = dgResponse.data?.results?.channels?.[0]?.alternatives?.[0];
+          transcribedText = (alternative?.transcript || "").trim();
+          if (transcribedText) {
+            userSession.language = detectSpeechLanguage(alternative, transcribedText);
+          }
           console.log(`✅ [Deepgram] התמלול הושלם תוך ${Date.now() - sttStart}ms (${transcribedText.length} תווים)`);
         } catch (err) {
           console.error(`❌ [Deepgram Error] status=${err?.response?.status || "n/a"}, code=${err?.code || "n/a"}`);
@@ -373,7 +393,7 @@ function createVoiceHandler(deps) {
         }
         return sendYemotTtsResponse(
           res,
-          userSession.language === "en" ? "Please speak clearly" : "אנא דבר יותר לאט וברור",
+          "אנא דבר יותר לאט וברור",
           targetReturnFolder
         );
       }
@@ -785,18 +805,6 @@ function createVoiceHandler(deps) {
         return sendYemotTtsResponse(res, "אין לי כרגע מידע על פקקים בזמן אמת", targetReturnFolder);
       }
   
-      if (config.switchToEnglishTriggers.some((t) => normalizedTranscription.includes(t))) {
-        userSession.language = "en";
-        conversationHistory.set(userPhone, userSession);
-        return sendYemotTtsResponse(res, "Switched to English. How can I help you?", targetReturnFolder);
-      }
-  
-      if (config.switchToHebrewTriggers.some((t) => normalizedTranscription.includes(t))) {
-        userSession.language = "he";
-        conversationHistory.set(userPhone, userSession);
-        return sendYemotTtsResponse(res, "עברנו חזרה לעברית במה אוכל לעזור", targetReturnFolder);
-      }
-  
       // פקודות ספריית השירים והמועדפים. המועדפים נשמרים לפי מספר הטלפון של המתקשר.
       const wantsFavorites = /(?:השמע|תשמיע|תנגן|נגן).{0,35}(?:רשימת )?המועדפימ|(?:רשימת )?המועדפימ.{0,30}(?:השמע|תשמיע|תנגן|נגן)/.test(normalizedTranscription);
       const wantsAddFavorite = /(?:הוספ|תוסיפ|שמור|תשמור).{0,35}(?:למועדפימ|במועדפימ)|(?:הוספ|תוסיפ).{0,20}מועדפימ/.test(normalizedTranscription);
@@ -978,7 +986,7 @@ function createVoiceHandler(deps) {
         userSession.history.length
       );
       systemInstruction += buildConversationGuidance(transcribedText);
-      systemInstruction += "\n\nחוויית שיחה קולית: דבר בעברית טבעית ומדוברת, בלי Markdown, טבלאות או כותרות. אל תפתח כל תשובה בברכה. אל תסיים בשאלת המשך אוטומטית; שאל רק אם חסר פרט מהותי כדי לענות או לבצע פעולה.";
+      systemInstruction += userSession.language === "en"\n        ? "\\n\\nVoice conversation: Speak in natural conversational English, without Markdown, tables, or headings. Do not start every answer with a greeting. Do not end with an automatic follow-up question; ask only when an essential detail is missing."\n        : "\\n\\nחוויית שיחה קולית: דבר בעברית טבעית ומדוברת, בלי Markdown, טבלאות או כותרות. אל תפתח כל תשובה בברכה. אל תסיים בשאלת המשך אוטומטית; שאל רק אם חסר פרט מהותי כדי לענות או לבצע פעולה.";
       systemInstruction += "\\n\\nהבנת רצף השיחה: התייחס להיסטוריית השיחה האחרונה ולא רק להקלטה הנוכחית. תשובה קצרה, מספר, תיקון, כינוי או כמה מילים בודדות עשויים להיות המשך ישיר לשאלה או לפעולה שהעלית קודם. כאשר יש הקשר ברור, חבר אותם לבקשה הקודמת והמשך ממנה במקום להתחיל נושא חדש. תן עדיפות לשאלה האחרונה שעדיין ממתינה לתשובת המשתמש. אל תנחש כאשר יש כמה פירושים סבירים; שאל שאלה קצרה אחת להבהרה. אל תבצע פעולה רגישה או בלתי הפיכה על סמך הקשר עמום.";
       let facts = [];
       let memoryFactsStatus = "ok";

@@ -79,14 +79,6 @@ module.exports = {
     "תפרט", "תפרטי", "עוד מידע", "פירוט", "מידע מפורט"
   ].map(normalizeText),
 
-  switchToEnglishTriggers: [
-    "עבור לאנגלית", "דבר אנגלית", "אנגלית", "switch to english", "english please", "speak english"
-  ].map(normalizeText),
-
-  switchToHebrewTriggers: [
-    "עבור לעברית", "דבר עברית", "עברית", "switch to hebrew", "hebrew please", "speak hebrew"
-  ].map(normalizeText),
-
   blockedKeywords: [
     "סקס", "פורנו", "זונה", "שרמוטה",
     "זין", "מזדיין", "להזדיין", "זיון"
