@@ -787,7 +787,7 @@ function createYoutubeService({ axios, supabase, workDir, rootDir, convertToYemo
     }
   }
   
-  async function downloadAndUploadToYemot(targetInput, token, fileBaseName, targetFolder = process.env.TARGET_AUDIO_FOLDER || "1") {
+  async function downloadAndUploadToYemot(targetInput, token, fileBaseName, targetFolder = process.env.TARGET_AUDIO_FOLDER || "1", quota = {}) {
     const stepStart = Date.now();
     targetFolder = String(targetFolder || process.env.TARGET_AUDIO_FOLDER || "1").replace(/^\/+|\/+$/g, "") || "1";
     const uniqueId = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -797,6 +797,9 @@ function createYoutubeService({ axios, supabase, workDir, rootDir, convertToYemo
     let sharedCacheKey = null;
     let resolveSongFlight = null;
     let songFlightPromise = null;
+    let quotaReservation = null;
+    let quotaCommitted = false;
+    let yemotUploadConfirmed = false;
 
     try {
       const cachedSong = await supabase.getSongCache(targetInput, targetFolder);
@@ -826,6 +829,11 @@ function createYoutubeService({ axios, supabase, workDir, rootDir, convertToYemo
         const afterFlight = await supabase.getSongByVideoId(videoId, targetFolder);
         if (afterFlight && await isYemotSongCached(token, targetFolder, afterFlight.yemot_file_name) === true) return afterFlight.yemot_file_name;
       }
+      if (typeof quota.beforeUpload === "function") {
+        quotaReservation = await quota.beforeUpload();
+        if (!quotaReservation) return false;
+      }
+
       songFlightPromise = new Promise((resolve) => { resolveSongFlight = resolve; });
       songUploadInFlight.set(sharedCacheKey, songFlightPromise);
 
@@ -856,6 +864,14 @@ function createYoutubeService({ axios, supabase, workDir, rootDir, convertToYemo
         throw new Error(`Yemot upload error ${uploadRes.data.messageCode}: ${uploadRes.data.message || "unknown error"}`);
       }
       if (!uploadRes.data || (!uploadRes.data.path && !uploadRes.data.size)) throw new Error("ימות המשיח לא אישרה שהקובץ הועלה");
+      yemotUploadConfirmed = true;
+
+      if (quotaReservation && typeof quota.onUploadSuccess === "function") {
+        quotaCommitted = await quota.onUploadSuccess(quotaReservation, {
+          title: targetInput, fileName: remoteFileName, videoId, folder: targetFolder
+        });
+        if (!quotaCommitted) throw new Error("השיר הועלה לימות אך לא ניתן היה לשמור את מועד מימוש המכסה");
+      }
 
       const saved = await supabase.saveSongCache({
         title: targetInput, youtubeVideoId: videoId, yemotFileName: remoteFileName, yemotFolder: targetFolder
@@ -866,6 +882,9 @@ function createYoutubeService({ axios, supabase, workDir, rootDir, convertToYemo
       console.log(`✅ [Song] נשמר בתיקייה ${targetFolder}: ${remoteFileName} | YouTube=${videoId} | ${Date.now() - stepStart}ms`);
       return remoteFileName;
     } catch (err) {
+      if (quotaReservation && !quotaCommitted && !yemotUploadConfirmed && typeof quota.onUploadFailure === "function") {
+        await Promise.resolve(quota.onUploadFailure(quotaReservation)).catch(() => {});
+      }
       if (resolveSongFlight) resolveSongFlight(false);
       console.error(`❌ [Song Fail] נכשל אחרי ${Date.now() - stepStart}ms:`, safeErrorMeta(err));
       return false;
