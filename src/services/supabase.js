@@ -736,30 +736,16 @@ async function deleteUserData(phone) {
 }
 
 // ---------- הסכמה לעיבוד ולשמירת נתונים ----------
-const CONSENT_CACHE_TTL_MS = 5 * 60 * 1000;
-const CONSENT_CACHE_MAX = 10000;
-const consentCache = new Map();
-function cacheConsent(phone, status) {
-  if (consentCache.size >= CONSENT_CACHE_MAX && !consentCache.has(phone)) {
-    const first = consentCache.keys().next().value;
-    if (first) consentCache.delete(first);
-  }
-  consentCache.set(phone, { status, expiresAt: ENABLED ? Date.now() + CONSENT_CACHE_TTL_MS : Number.MAX_SAFE_INTEGER });
-}
 async function getConsent(phone) {
   if (!phone) return null;
-  const cached = consentCache.get(phone);
-  if (cached && cached.expiresAt > Date.now()) return cached.status;
-  if (cached) consentCache.delete(phone);
   if (!ENABLED) {
     console.error("❌ [Supabase getConsent] חסרה תצורת Supabase: נדרשים SUPABASE_URL ו-SUPABASE_SERVICE_ROLE_KEY");
     throw new Error("Supabase is not configured; cannot verify caller consent");
   }
   try {
     const response = await http.get("/user_consent", { params: { phone: `eq.${phone}`, select: "status", limit: 1 } });
-    const status = response.data?.[0]?.status ?? null;
-    if (status) cacheConsent(phone, status);
-    return status;  } catch (err) {
+    return response.data?.[0]?.status ?? null;
+  } catch (err) {
     console.error("❌ [Supabase getConsent] status=", err.response?.status || "n/a");
     // A database/network failure is not the same as a missing consent row.
     // Propagate it so the server fails safely instead of asking for consent again.
@@ -775,9 +761,6 @@ function isConsentWriteAllowed(currentStatus, nextStatus) {
 }
 
 async function getConsentForWrite(phone) {
-  const cached = consentCache.get(phone);
-  if (cached && cached.expiresAt > Date.now()) return cached.status;
-  if (cached) consentCache.delete(phone);
   if (!ENABLED) throw new Error("Supabase is not configured; cannot verify current consent state");
 
   // Unlike the user-facing read helper, this write-path read must distinguish
@@ -787,9 +770,7 @@ async function getConsentForWrite(phone) {
     const response = await http.get("/user_consent", {
       params: { phone: `eq.${phone}`, select: "status", limit: 1 }
     });
-    const status = response.data?.[0]?.status ?? null;
-    if (status) cacheConsent(phone, status);
-    return status;
+    return response.data?.[0]?.status ?? null;
   } catch (err) {
     console.error("❌ [Supabase getConsentForWrite] status=", err.response?.status || "n/a");
     throw new Error("Unable to verify current consent state");
@@ -806,7 +787,6 @@ async function setConsent(phone, status) {
     if (!isConsentWriteAllowed(currentStatus, status)) return false;
     await http.post("/user_consent", { phone, status, updated_at: new Date().toISOString() },
       { headers: { Prefer: "resolution=merge-duplicates" }, params: { on_conflict: "phone" } });
-    cacheConsent(phone, status);
     return true;
   } catch (err) {
     console.error("❌ [Supabase setConsent] status=", err.response?.status || "n/a");

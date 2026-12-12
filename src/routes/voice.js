@@ -214,10 +214,9 @@ function createVoiceHandler(deps) {
         return sendYemotTtsResponse(res, "השלמתי את המחיקה הקודמת. אם תרצה להמשיך, תצטרך לאשר מחדש", targetReturnFolder);
       }
 
-      if (audioBuffer && consentAtStart !== "accepted" && !consentPending.has(userPhone)) {
-        consentPending.set(userPhone, Date.now());
-        return sendYemotReadResponse(res, CONSENT_QUESTION);
-      }
+      // Unaccepted callers may send audio for consent classification only.
+      // Never gate this transcription on process-local consentPending state:
+      // requests may land on a different instance or after a restart.
 
       if (!audioBuffer) {
         console.warn("ℹ️ [DownloadFile] אין הקלטה בבקשה — השרת יוזם איסוף דיבור דינמי");
@@ -362,8 +361,8 @@ function createVoiceHandler(deps) {
           if (userSession.isAdminAuthenticated) {
             ADMIN_KEYTERMS.forEach((term) => deepgramParams.append("keyterm", term));
           }
-          if (consentPending.has(userPhone)) {
-            ["כן", "לא", "מאשר"].forEach((term) => deepgramParams.append("keyterm", term));
+          if (consentAtStart !== "accepted") {
+            ["כן", "לא", "מאשר", "אישור", "מסכים", "מסכימה", "yes", "no"].forEach((term) => deepgramParams.append("keyterm", term));
           }
           const dgResponse = await axios.post(
             `https://api.deepgram.com/v1/listen?${deepgramParams.toString()}`,
@@ -388,7 +387,7 @@ function createVoiceHandler(deps) {
   
       if (!transcribedText || transcribedText.length < 1) {
         console.warn("⚠️ [STT Empty] תמלול ריק — מחזיר בקשה לדבר ברור יותר");
-        if (consentPending.has(userPhone)) {
+        if (consentAtStart !== "accepted") {
           return sendYemotTtsResponse(res, "לא שמעתי. אמור כן כדי לאשר שמירת נתונים, או לא", targetReturnFolder);
         }
         return sendYemotTtsResponse(
