@@ -51,6 +51,11 @@ function createVoiceHandler(deps) {
   const { searchYoutubeVideoId, downloadAndUploadToYemot } = youtubeService;
 
   async function downloadFirstRecording(token, rawPaths) {
+    const downloadStartedAt = Date.now();
+    if (!rawPaths.length) {
+      console.log("⏱️ [DownloadFile Timing] אין נתיב הקלטה בבקשה (0ms)");
+      return null;
+    }
     const cleanPaths = rawPaths.map((rawPath) =>
       rawPath.startsWith("ivr2:") ? rawPath : rawPath.startsWith("/") ? `ivr2:${rawPath}` : `ivr2:/${rawPath}`
     );
@@ -68,10 +73,12 @@ function createVoiceHandler(deps) {
       const result = results[i];
       if (result.status === "fulfilled") {
         console.log(`📁 [DownloadFile] הצלחה (${result.value.buffer.byteLength} bytes)`);
+        console.log(`⏱️ [DownloadFile Timing] הורדת הקלטה הסתיימה בתוך ${Date.now() - downloadStartedAt}ms`);
         return result.value.buffer;
       }
       console.log(`▫️ [DownloadFile] ניסיון נכשל: ${result.reason?.response?.status || result.reason?.code || "error"}`);
     }
+    console.log(`⏱️ [DownloadFile Timing] הורדת הקלטה נכשלה בתוך ${Date.now() - downloadStartedAt}ms`);
     return null;
   }
   
@@ -124,12 +131,17 @@ function createVoiceHandler(deps) {
       // בדיקת חסימה, מצב הסכמה, הורדת ההקלטה והגדרות אינם תלויים זה בזה, ולכן רצים במקביל.
       // סשן שמור (היסטוריה) נטען רק אחרי שנבדק שהמתקשר אישר שמירת נתונים
       const cachedSession = conversationHistory.get(userPhone);
+      const preflightStartedAt = Date.now();
+      const timedPreflight = (label, promise) => Promise.resolve(promise).finally(() => {
+        console.log(`⏱️ [Preflight] ${label}: ${Date.now() - preflightStartedAt}ms מתחילת הבדיקות`);
+      });
       const [isBanned, consentAtStart, downloadedAudio, settings] = await Promise.all([
-        isAdminUser ? Promise.resolve(false) : localBannedUsers.has(userPhone) ? Promise.resolve(true) : supabase.isUserBanned(userPhone),
-        supabase.getConsent(userPhone),
+        timedPreflight("בדיקת חסימה", isAdminUser ? Promise.resolve(false) : localBannedUsers.has(userPhone) ? Promise.resolve(true) : supabase.isUserBanned(userPhone)),
+        timedPreflight("בדיקת הסכמה", supabase.getConsent(userPhone)),
         downloadFirstRecording(token, sentRecordingPath ? [sentRecordingPath] : []),
-        supabase.getSettings()
+        timedPreflight("טעינת הגדרות", supabase.getSettings())
       ]);
+      console.log(`⏱️ [Preflight] כל הבדיקות הושלמו בתוך ${Date.now() - preflightStartedAt}ms`);
   
       if (isBanned) {
         console.warn("🚫 [Banned] משתמש חסום: [caller]");
@@ -140,9 +152,13 @@ function createVoiceHandler(deps) {
         return sendYemotTtsResponse(res, "השירות בתחזוקה כרגע, נסה שוב מאוחר יותר", targetReturnFolder);
       }
   
+      const sessionLoadStartedAt = Date.now();
       const savedSession = !cachedSession && consentAtStart === "accepted"
         ? await supabase.loadSession(userPhone)
         : null;
+      if (!cachedSession && consentAtStart === "accepted") {
+        console.log(`⏱️ [Session Timing] טעינת סשן Supabase: ${Date.now() - sessionLoadStartedAt}ms`);
+      }
   
       let userSession = cachedSession || (savedSession
         ? {
@@ -442,7 +458,9 @@ function createVoiceHandler(deps) {
         return sendYemotTtsResponse(res, emergency, targetReturnFolder);
       }
   
+      const consentRecheckStartedAt = Date.now();
       let consentStatus = await supabase.getConsent(userPhone);
+      console.log(`⏱️ [Consent Timing] בדיקה חוזרת לפני עיבוד: ${Date.now() - consentRecheckStartedAt}ms`);
       if (consentStatus === "withdrawal_pending") {
         // Recover an interrupted self-deletion on the next contact. Never ask for
         // fresh consent while deletion is only partially complete.
@@ -938,6 +956,7 @@ function createVoiceHandler(deps) {
         });      return sendYemotTtsResponse(res, "השיחה אופסה בהצלחה שמי רוני במה אוכל לעזור", targetReturnFolder);
       }
   
+      const contextLookupStartedAt = Date.now();
       const isSummaryRequested = config.summaryTriggers.some((t) => normalizedTranscription.includes(t));
       const isRecallRequested = isTopicRecallQuestion(transcribedText);
       const isProfileRequested = config.profileTriggers.some((t) => normalizedTranscription.includes(t));
@@ -945,6 +964,7 @@ function createVoiceHandler(deps) {
       let projectResolution = null;
       // Start the independent facts query while conversation/project context is being fetched.
       // Wrap the promise immediately so a fast rejection cannot become unhandled before it is awaited.
+      const memoryFactsStartedAt = Date.now();
       const memoryFactsPromise = supabase.getMemoryFactsDetailed(userPhone, 20).then(
         (value) => ({ value }),
         (error) => ({ error })
@@ -1023,6 +1043,7 @@ function createVoiceHandler(deps) {
         }
       }
   
+      console.log(`⏱️ [Context Timing] שליפת הקשר הסתיימה בתוך ${Date.now() - contextLookupStartedAt}ms`);
       const isDeepRequested = isProfileRequested || config.deepDetailsTriggers.some((t) => normalizedTranscription.includes(t));
       const aiBudget = isProfileRequested ? 45000 : AI_BUDGET_MS;
       userSession.timer = null;
@@ -1047,6 +1068,7 @@ function createVoiceHandler(deps) {
       let acceptedInitiativeContext = null;
       try {
         const factsResult = await memoryFactsPromise;
+        console.log(`⏱️ [Memory Facts Timing] שליפת עובדות: ${Date.now() - memoryFactsStartedAt}ms (כולל זמן חפיפה)`);
         if (factsResult.error) throw factsResult.error;
         const factsLookup = factsResult.value;
         facts = factsLookup.rows;
