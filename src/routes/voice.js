@@ -355,9 +355,9 @@ function createVoiceHandler(deps) {
             language: "multi",
             smart_format: "true"
           });
-          // Bias automatic detection toward the only two conversation languages we need.
+          // Keep Hebrew as the preferred language while multilingual mode still detects English
+          // and mid-sentence Hebrew/English code-switching.
           deepgramParams.append("language_hint", "he");
-          deepgramParams.append("language_hint", "en");
           if (userSession.isAdminAuthenticated) {
             ADMIN_KEYTERMS.forEach((term) => deepgramParams.append("keyterm", term));
           }
