@@ -150,29 +150,38 @@ function createAudioService({ axios, ffmpeg, workDir, sanitizeYemotText, safeErr
   
       const chunks = chunkTextForTts(safeText);
       console.log(`🧩 [Google-TTS] מחולק ל-${chunks.length} מקטעים`);
-      const partWavFiles = [];
-  
-      for (let i = 0; i < chunks.length; i++) {
+      const partWavFiles = chunks.map((_, i) => {
         const rawPath = path.join(WORK_DIR, `temp_raw_${fileBaseName}_${uniqueId}_${i}.mp3`);
         const partPath = path.join(WORK_DIR, `temp_part_${fileBaseName}_${uniqueId}_${i}.wav`);
         tempFiles.push(rawPath, partPath);
-        partWavFiles.push(partPath);
-  
-        const googleTtsUrl = `https://translate.google.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(chunks[i])}&tl=${lang}&client=tw-ob`;
-        const response = await axios.get(googleTtsUrl, {
-          responseType: "arraybuffer",
-          headers: { "User-Agent": "Mozilla/5.0" },
-          timeout: 15000
-        });
-        if (!response.data || response.data.byteLength === 0) {
-          throw new Error(`Google TTS returned an empty audio file for chunk ${i}`);
+        return { rawPath, partPath };
+      });
+
+      // Google TTS and WAV conversion are independent per chunk. Two workers shorten
+      // long answers without flooding the TTS endpoint or spawning unbounded ffmpeg jobs.
+      const workerCount = Math.min(2, chunks.length);
+      const workers = Array.from({ length: workerCount }, (_, workerIndex) => (async () => {
+        for (let i = workerIndex; i < chunks.length; i += workerCount) {
+          const { rawPath, partPath } = partWavFiles[i];
+          const googleTtsUrl = `https://translate.google.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(chunks[i])}&tl=${lang}&client=tw-ob`;
+          const response = await axios.get(googleTtsUrl, {
+            responseType: "arraybuffer",
+            headers: { "User-Agent": "Mozilla/5.0" },
+            timeout: 15000
+          });
+          if (!response.data || response.data.byteLength === 0) {
+            throw new Error(`Google TTS returned an empty audio file for chunk ${i}`);
+          }
+          fs.writeFileSync(rawPath, Buffer.from(response.data));
+          await convertToYemotWav(rawPath, partPath);
         }
-        fs.writeFileSync(rawPath, Buffer.from(response.data));
-        await convertToYemotWav(rawPath, partPath);
-      }
+      })());
+      const workerResults = await Promise.allSettled(workers);
+      const failedWorker = workerResults.find((result) => result.status === "rejected");
+      if (failedWorker) throw failedWorker.reason;
   
       console.log(`🎙️ [Google-TTS] שלב 2/3: איחוד ${partWavFiles.length} מקטעים...`);
-      await concatWavFiles(partWavFiles, convertedFilePath);
+      await concatWavFiles(partWavFiles.map(({ partPath }) => partPath), convertedFilePath);
   
       const stat = fs.statSync(convertedFilePath);
       console.log(`📄 [WAV Check] קובץ השמע מוכן | גודל: ${stat.size} bytes`);

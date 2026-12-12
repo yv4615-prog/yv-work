@@ -943,6 +943,12 @@ function createVoiceHandler(deps) {
       const isProfileRequested = config.profileTriggers.some((t) => normalizedTranscription.includes(t));
       let previousContext = null;
       let projectResolution = null;
+      // Start the independent facts query while conversation/project context is being fetched.
+      // Wrap the promise immediately so a fast rejection cannot become unhandled before it is awaited.
+      const memoryFactsPromise = supabase.getMemoryFactsDetailed(userPhone, 20).then(
+        (value) => ({ value }),
+        (error) => ({ error })
+      );
   
       if (isRecallRequested) {
         const keywords = extractTopicKeywords(transcribedText);
@@ -1033,7 +1039,9 @@ function createVoiceHandler(deps) {
       let memoryFactsStatus = "ok";
       let acceptedInitiativeContext = null;
       try {
-        const factsLookup = await supabase.getMemoryFactsDetailed(userPhone, 20);
+        const factsResult = await memoryFactsPromise;
+        if (factsResult.error) throw factsResult.error;
+        const factsLookup = factsResult.value;
         facts = factsLookup.rows;
         memoryFactsStatus = factsLookup.status;
         const initiativeFeedback = classifyInitiativeFeedback(transcribedText);
