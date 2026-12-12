@@ -36,6 +36,19 @@ test("detects common playback verbs", () => {
   assert.equal(detectSongIntent("בא לי לשמוע שיר של זושה").name, "זושה");
 });
 
+test("recognizes download-style song requests", () => {
+  assert.deepEqual(detectSongIntent("אני רוצה שתוריד לי את השיר של ישי ריבו"), {
+    name: "ישי ריבו", recommendation: false
+  });
+  assert.deepEqual(detectSongIntent("תוריד לי שיר של זושה"), {
+    name: "זושה", recommendation: false
+  });
+  assert.deepEqual(detectSongIntent("תורידי לי את השיר"), {
+    name: null, recommendation: true
+  });
+  assert.equal(isExplicitSongRequest("תוריד לי את השיר של זושה"), true);
+});
+
 test("does not mistake questions and idioms for playback", () => {
   assert.equal(detectSongIntent("תנגן מה זה"), null);
   assert.equal(detectSongIntent("שים לב"), null);
