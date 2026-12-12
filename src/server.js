@@ -87,11 +87,31 @@ app.use(express.json({ limit: "256kb" }));
 // Request telemetry is recorded only after webhook authentication.
 app.use((req, res, next) => {
   const startedAt = Date.now();
+  const trace = {
+    requestId: crypto.randomUUID(), phases: [], meta: {},
+    record(name, durationMs, status = "ok", details = {}) {
+      if (this.phases.length >= 80) return;
+      this.phases.push({
+        name: String(name).slice(0, 64),
+        duration_ms: Number.isFinite(durationMs) ? Math.max(0, Math.round(durationMs)) : null,
+        status: String(status || "ok").slice(0, 16),
+        details: details && typeof details === "object" ? details : {}
+      });
+    }
+  };
+  req.performanceTrace = trace;
   res.on("finish", () => {
     if (req.path === "/health" || req.path === "/live") return;
-    supabase.recordTelemetry({ event_type: "http_request", component: "webhook",
+    supabase.recordTelemetry({
+      event_type: "voice_request", component: "webhook",
       status: res.statusCode >= 500 ? "error" : res.statusCode >= 400 ? "warning" : "success",
-      duration_ms: Date.now() - startedAt, details: { method: req.method, path: req.path, status_code: res.statusCode }
+      duration_ms: Date.now() - startedAt,
+      details: {
+        request_id: trace.requestId, method: req.method, path: req.path,
+        status_code: res.statusCode,
+        response_bytes: Number(res.getHeader("content-length")) || null,
+        phases: trace.phases, meta: trace.meta
+      }
     }).catch(() => {});
   });
   next();
