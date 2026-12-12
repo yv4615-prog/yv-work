@@ -18,7 +18,8 @@ const QUESTION_WORDS = new Set(["מה", "איך", "מי", "למה", "איפה", 
 const SONG_VERBS = [
   "תשמיע", "תשמיעי", "תשמיעו", "השמע", "השמיע", "השמיעי", "השמיעו",
   "תנגן", "תנגני", "נגן", "נגני", "תשים", "תשימי", "שים", "שימי",
-  "תפעיל", "תפעילי", "תפעילו", "הפעל", "הפעילי", "הפעילו"
+  "תפעיל", "תפעילי", "תפעילו", "הפעל", "הפעילי", "הפעילו",
+  "תוריד", "תורידי", "תורידו", "הורד", "הורידי", "הורידו", "להוריד"
 ];
 const NORMALIZED_SONG_VERBS = SONG_VERBS.map(normalizeSongText);
 const SONG_VERB_RE = new RegExp(
@@ -63,7 +64,7 @@ function detectSongIntent(value) {
     if (QUESTION_WORDS.has(firstWord)) return null;
     if ((verbWord === normalizeSongText("שים") || verbWord === normalizeSongText("תשים")) && firstWord === "לב") return null;
 
-    const strongPlaybackVerbs = new Set(["תשמיע", "תשמיעי", "תשמיעו", "תנגנ", "תנגני", "נגנ", "נגני", "תפעיל", "תפעילי", "תפעילו", "הפעל", "הפעילי", "הפעילו", "להשמיע", "לנגנ", "לשמוע"]);
+    const strongPlaybackVerbs = new Set(["תשמיע", "תשמיעי", "תשמיעו", "תנגנ", "תנגני", "נגנ", "נגני", "תפעיל", "תפעילי", "תפעילו", "הפעל", "הפעילי", "הפעילו", "תוריד", "תורידי", "תורידו", "הורד", "הורידי", "הורידו", "להוריד", "להשמיע", "לנגנ", "לשמוע"]);
     const hasSongMarker = /^(לי|לנו|את|שיר|משהו)( |$)/.test(rest) || strongPlaybackVerbs.has(verbWord);
     if (!hasSongMarker) return null;
     name = rest;
