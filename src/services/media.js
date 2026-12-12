@@ -18,11 +18,11 @@ function createAudioService({ axios, ffmpeg, workDir, sanitizeYemotText, safeErr
     return res.send("read=" + prompt + "=path,,record,/Transcription,,no");
   }
   
-  function sendYemotTtsResponse(res, text, _returnFolder = "1") {
+  function sendYemotTtsResponse(res, text, returnFolder = "1") {
     const clean = sanitizeYemotText(text);
     res.set("Content-Type", "text/plain; charset=utf-8");
-    console.log(`🟡 [Response TTS] תשובת TTS נשלחת (${clean.length} תווים)`);
-    return res.send(`id_list_message=t-${clean}`);
+    console.log(`🟡 [Response TTS] תשובת TTS נשלחת (תיקייה /${returnFolder}, ${clean.length} תווים)`);
+    return res.send(`id_list_message=t-${clean}&go_to_folder=/${returnFolder}`);
   }
   
   // Yemot cross-folder playback reference: l-/<folder>.f-<basename>
@@ -39,20 +39,24 @@ function createAudioService({ axios, ffmpeg, workDir, sanitizeYemotText, safeErr
     return `l-/${safeFolder}.f-${playbackName}`;
   }
 
-  function sendYemotFileResponse(res, folderNumber = "1", fileName = "000", _returnFolder = "1") {
+  function sendYemotFileResponse(res, folderNumber = "1", fileName = "000", returnFolder = "1") {
     res.set("Content-Type", "text/plain; charset=utf-8");
-    const command = `id_list_message=${buildPlaybackReference(folderNumber, fileName)}`;
+    const command = `id_list_message=${buildPlaybackReference(folderNumber, fileName)}&go_to_folder=/${returnFolder}`;
     console.log(`🟢 [Response File] פקודת השמעה: ${command}`);
     return res.send(command);
   }
 
-  // Song intro and file playback stay in the current extension; no folder navigation.
-  function sendYemotSongResponse(res, folderNumber, fileName, _returnFolder = "1", songTitle = "") {
+  // Same Yemot sequence as the reference project: spoken intro -> uploaded WAV -> return.
+  function sendYemotSongResponse(res, folderNumber, fileName, returnFolder = "1", songTitle = "") {
     const cleanTitle = sanitizeYemotText(songTitle || "שבחרתי בשבילך") || "שבחרתי בשבילך";
-    const sequence = `t-הנה השיר ${cleanTitle}.${buildPlaybackReference(folderNumber, fileName)}`;
+    const safeReturnFolder = String(returnFolder || "1").split("/").filter(Boolean).join("/");
+    if (!safeReturnFolder || safeReturnFolder.includes(String.fromCharCode(92))) {
+      throw new Error("Invalid Yemot return folder");
+    }
+    const sequence = `t-הנה השיר ${cleanTitle}.${buildPlaybackReference(folderNumber, fileName)}.g-/${safeReturnFolder}`;
     const command = `id_list_message=${sequence}`;
     res.set("Content-Type", "text/plain; charset=utf-8");
-    console.log(`🟢 [Song Response] רצף פתיח -> קובץ ללא מעבר שלוחה: ${command}`);
+    console.log(`🟢 [Song Response] רצף פתיח -> קובץ -> חזרה: ${command}`);
     return res.send(command);
   }
   
