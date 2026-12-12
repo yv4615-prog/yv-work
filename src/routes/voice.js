@@ -426,11 +426,33 @@ function createVoiceHandler(deps) {
       if (consentStatus !== "accepted") {
         userSession.consented = false;
         const decision = parseConsentAnswer(normalizedTranscription);
+        const consentPendingForCaller = consentPending.has(userPhone);
         const consentAction = resolveConsentAction({
           consentStatus,
           decision,
-          pending: consentPending.has(userPhone)
+          pending: consentPendingForCaller
         });
+        // Consent diagnostics are deliberately restricted to a small vocabulary
+        // of consent words. Any unrelated speech is redacted to avoid persisting
+        // personal content before the caller has granted consent.
+        const consentLogTokens = transcribedText
+          .toLowerCase()
+          .replace(/[^\\p{L}\\p{N}\\s]/gu, " ")
+          .split(/\\s+/)
+          .filter(Boolean);
+        const safeConsentWords = new Set([
+          "כן", "כנ", "בטח", "אני", "מאשר", "מאשרת", "מסכים", "מסכימה",
+          "אישור", "בסדר", "אוקי", "אוקיי", "נכון", "ברור", "כמובן", "יאללה",
+          "לא", "ולא", "אל", "ואל", "לאא", "מסרב", "מסרבת",
+          "yes", "yeah", "yep", "ok", "okay", "sure", "no", "nope", "nah"
+        ]);
+        const safeConsentTranscript = consentLogTokens.length > 0 &&
+          consentLogTokens.every((word) => safeConsentWords.has(word))
+          ? transcribedText
+          : "[redacted]";
+        console.log(
+          `[Consent Diagnostic] transcript=${JSON.stringify(safeConsentTranscript)} length=${transcribedText.length} decision=${decision || "ambiguous"} action=${consentAction} pending=${consentPendingForCaller} status=${consentStatus || "none"}`
+        );
   
         if (consentAction === "accept") {
           const consentSaved = await supabase.setConsent(userPhone, "accepted");
