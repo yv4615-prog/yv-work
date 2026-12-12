@@ -684,7 +684,12 @@ function createYoutubeService({ axios, supabase, workDir, rootDir, convertToYemo
       // yt-dlp may rewrite its cookie jar when the process exits; never pass the Render secret directly.
       let cookieCopy = null;
       if (process.env.YTDLP_COOKIES_FILE) {
-        cookieCopy = createWritableCookieCopy("search");
+        try {
+          cookieCopy = createWritableCookieCopy("search");
+        } catch (cookieError) {
+          console.warn("⚠️ [YouTube Fallback] בדיקת קובץ העוגיות נכשלה:", ytDlpErrorSummary(cookieError));
+          return null;
+        }
         args.push("--cookies", cookieCopy.path);
         console.log(`🍪 [YouTube Fallback] קובץ עוגיות תקין ונגיש | bytes=${cookieCopy.bytes} | cookies=${cookieCopy.cookieCount} | writable=yes`);
       } else {
