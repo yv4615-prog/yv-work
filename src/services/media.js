@@ -598,6 +598,52 @@ function createYoutubeService({ axios, supabase, workDir, rootDir, convertToYemo
     });
   }
   
+  // Creates a private, writable copy of the Netscape cookie jar for yt-dlp.
+  // Validation reports metadata only; cookie names, values and domains are never logged.
+  function createWritableCookieCopy(purpose = "search") {
+    let tempDir = null;
+    try {
+      const sourcePath = process.env.YTDLP_COOKIES_FILE;
+      if (!sourcePath) throw new Error("cookie_path_not_configured");
+      const sourceStat = fs.statSync(sourcePath);
+      if (!sourceStat.isFile() || sourceStat.size <= 0 || sourceStat.size > 10 * 1024 * 1024) {
+        throw new Error("cookie_file_size_or_type_invalid");
+      }
+
+      tempDir = fs.mkdtempSync(path.join(os.tmpdir(), `yt-cookies-${purpose}-`));
+      const tempPath = path.join(tempDir, "cookies.txt");
+      fs.copyFileSync(sourcePath, tempPath, fs.constants.COPYFILE_EXCL);
+      fs.chmodSync(tempPath, 0o600);
+      fs.accessSync(tempPath, fs.constants.R_OK | fs.constants.W_OK);
+
+      const contents = fs.readFileSync(tempPath, "utf8").replace(/^\\uFEFF/, "");
+      const records = contents.split(/\\r?\\n/).filter((line) => {
+        if (!line || (line.startsWith("#") && !line.startsWith("#HttpOnly_"))) return false;
+        const cookieLine = line.startsWith("#HttpOnly_") ? line.slice("#HttpOnly_".length) : line;
+        const fields = cookieLine.split("\\t");
+        return fields.length >= 7 && Boolean(fields[0]) &&
+          /^(TRUE|FALSE)$/i.test(fields[1]) && fields[2].startsWith("/") &&
+          /^(TRUE|FALSE)$/i.test(fields[3]) && /^\\d+$/.test(fields[4]) && Boolean(fields[5]);
+      });
+      if (!records.length) throw new Error("cookie_file_format_invalid");
+
+      return {
+        path: tempPath,
+        bytes: sourceStat.size,
+        cookieCount: records.length,
+        cleanup() {
+          try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch (_) {}
+        }
+      };
+    } catch (err) {
+      if (tempDir) {
+        try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch (_) {}
+      }
+      const code = err?.code && /^[A-Z0-9_]+$/.test(err.code) ? err.code : "validation_failed";
+      throw new Error(`YouTube cookie file unavailable or invalid (${code})`);
+    }
+  }
+
   async function searchYoutubeVideoIdWithYtDlp(query) {
     try {
       await ensureYtDlp();
@@ -635,15 +681,17 @@ function createYoutubeService({ axios, supabase, workDir, rootDir, convertToYemo
         "--print", "%(id)s"
       ];
   
-      // Search with the same optional network/session settings used for downloads.
-      if (process.env.YTDLP_COOKIES_FILE && fs.existsSync(process.env.YTDLP_COOKIES_FILE)) {
-        args.push("--cookies", process.env.YTDLP_COOKIES_FILE);
-        console.log("🍪 [YouTube Fallback] קובץ עוגיות מוגדר לחיפוש");
+      // yt-dlp may rewrite its cookie jar when the process exits; never pass the Render secret directly.
+      let cookieCopy = null;
+      if (process.env.YTDLP_COOKIES_FILE) {
+        cookieCopy = createWritableCookieCopy("search");
+        args.push("--cookies", cookieCopy.path);
+        console.log(`🍪 [YouTube Fallback] קובץ עוגיות תקין ונגיש | bytes=${cookieCopy.bytes} | cookies=${cookieCopy.cookieCount} | writable=yes`);
       } else {
         console.warn("⚠️ [YouTube Fallback] חיפוש ללא קובץ עוגיות");
       }
       if (process.env.YTDLP_PROXY) args.push("--proxy", process.env.YTDLP_PROXY);
-  
+
       const runSearch = async () => {
         const result = await runYtDlpCapture([
           ...args,
@@ -684,6 +732,8 @@ function createYoutubeService({ axios, supabase, workDir, rootDir, convertToYemo
         console.warn("⚠️ [YouTube Fallback] yt-dlp לא החזיר מזהה עבור \"" + candidate + "\"");
       } catch (err) {
         console.warn("⚠️ [YouTube Fallback] ניסיון עבור \"" + candidate + "\" נכשל:", ytDlpErrorSummary(err));
+      } finally {
+        cookieCopy?.cleanup();
       }
     }
     return null;
