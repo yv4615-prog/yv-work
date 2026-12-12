@@ -133,7 +133,7 @@ function createAudioService({ axios, ffmpeg, workDir, sanitizeYemotText, safeErr
     });
   }
   
-  async function generateAndUploadGoogleTts(text, token, fileBaseName, targetFolder = "1", lang = "he") {
+  async function generateAndUploadGoogleTts(text, token, fileBaseName, targetFolder = "1", lang = "he", trace = null) {
     const stepStart = Date.now();
     const uniqueId = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const convertedFilePath = path.join(WORK_DIR, `temp_converted_${fileBaseName}_${uniqueId}.wav`);
@@ -186,12 +186,20 @@ function createAudioService({ axios, ffmpeg, workDir, sanitizeYemotText, safeErr
       const workerResults = await Promise.allSettled(workers);
       const failedWorker = workerResults.find((result) => result.status === "rejected");
       if (failedWorker) throw failedWorker.reason;
-      console.log(`⏱️ [TTS Timing] יצירה והמרה: wall=${Date.now() - chunkProcessingStartedAt}ms | Google=${googleFetchMs}ms | FFmpeg=${wavConvertMs}ms | chunks=${chunks.length}`);
+      const chunkWallMs = Date.now() - chunkProcessingStartedAt;
+      trace?.record("google_tts_and_ffmpeg", chunkWallMs, "ok", {
+        google_fetch_sum_ms: googleFetchMs, ffmpeg_sum_ms: wavConvertMs,
+        chunks: chunks.length, workers: workerCount
+      });
+      console.log(`⏱️ [TTS Timing] יצירה והמרה: wall=${chunkWallMs}ms | Google=${googleFetchMs}ms | FFmpeg=${wavConvertMs}ms | chunks=${chunks.length}`);
   
       console.log(`🎙️ [Google-TTS] שלב 2/3: איחוד ${partWavFiles.length} מקטעים...`);
+      const concatStartedAt = Date.now();
       await concatWavFiles(partWavFiles.map(({ partPath }) => partPath), convertedFilePath);
+      trace?.record("wav_concat", Date.now() - concatStartedAt, "ok", { chunks: partWavFiles.length });
   
       const stat = fs.statSync(convertedFilePath);
+      if (trace?.meta) trace.meta.wav_bytes = stat.size;
       console.log(`📄 [WAV Check] קובץ השמע מוכן | גודל: ${stat.size} bytes`);
       if (!stat.size || stat.size < 44) {
         throw new Error(`Converted WAV is empty or invalid (${stat.size} bytes)`);
@@ -217,6 +225,10 @@ function createAudioService({ axios, ffmpeg, workDir, sanitizeYemotText, safeErr
         maxBodyLength: Infinity,
         maxContentLength: Infinity
       });
+      trace?.record("yemot_upload", Date.now() - uploadStartedAt, "ok", {
+        wav_bytes: stat.size, response_size: Number(uploadRes.data?.size) || null,
+        message_code: uploadRes.data?.messageCode == null ? null : String(uploadRes.data.messageCode)
+      });
       console.log(`⏱️ [TTS Timing] העלאה לימות: ${Date.now() - uploadStartedAt}ms`);
       console.log(`📬 [Yemot Upload] התקבלה תגובה | messageCode=${uploadRes.data?.messageCode ?? "n/a"} | size=${uploadRes.data?.size ?? "n/a"}`);
   
@@ -231,6 +243,9 @@ function createAudioService({ axios, ffmpeg, workDir, sanitizeYemotText, safeErr
       console.log(`✅ [Google-TTS Done] הועלה בהצלחה (${Date.now() - stepStart}ms סה"כ)`);
       return true;
     } catch (err) {
+      trace?.record("tts_failure", Date.now() - stepStart, "error", {
+        http_status: err?.response?.status || null, code: err?.code || null, name: err?.name || "Error"
+      });
       console.error(`❌ [Google-TTS Fail] נכשל אחרי ${Date.now() - stepStart}ms:`, safeErrorMeta(err));
       return false;
     } finally {
