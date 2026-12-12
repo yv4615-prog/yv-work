@@ -50,9 +50,10 @@ function createVoiceHandler(deps) {
   } = contextService;
   const { searchYoutubeVideoId, downloadAndUploadToYemot } = youtubeService;
 
-  async function downloadFirstRecording(token, rawPaths) {
+  async function downloadFirstRecording(token, rawPaths, trace = null) {
     const downloadStartedAt = Date.now();
     if (!rawPaths.length) {
+      trace?.record("recording_download", 0, "skipped", { reason: "no_recording_path" });
       console.log("⏱️ [DownloadFile Timing] אין נתיב הקלטה בבקשה (0ms)");
       return null;
     }
@@ -73,17 +74,24 @@ function createVoiceHandler(deps) {
       const result = results[i];
       if (result.status === "fulfilled") {
         console.log(`📁 [DownloadFile] הצלחה (${result.value.buffer.byteLength} bytes)`);
-        console.log(`⏱️ [DownloadFile Timing] הורדת הקלטה הסתיימה בתוך ${Date.now() - downloadStartedAt}ms`);
+        const downloadMs = Date.now() - downloadStartedAt;
+        trace?.record("recording_download", downloadMs, "ok", { bytes: result.value.buffer.byteLength, attempts: results.length });
+        console.log(`⏱️ [DownloadFile Timing] הורדת הקלטה הסתיימה בתוך ${downloadMs}ms`);
         return result.value.buffer;
       }
       console.log(`▫️ [DownloadFile] ניסיון נכשל: ${result.reason?.response?.status || result.reason?.code || "error"}`);
     }
-    console.log(`⏱️ [DownloadFile Timing] הורדת הקלטה נכשלה בתוך ${Date.now() - downloadStartedAt}ms`);
+    const downloadMs = Date.now() - downloadStartedAt;
+    trace?.record("recording_download", downloadMs, "error", { attempts: results.length });
+    console.log(`⏱️ [DownloadFile Timing] הורדת הקלטה נכשלה בתוך ${downloadMs}ms`);
     return null;
   }
   
   const handleAudioRequestCore = async (req, res) => {
     const reqStart = Date.now();
+    const trace = req.performanceTrace;
+    const recordPhase = (name, startedAt, status = "ok", details = {}) =>
+      trace?.record(name, Date.now() - startedAt, status, details);
     try {
       const params = { ...req.query, ...req.body };
       const token = params.token || params.TOKEN || params.ApiToken || params.SessionToken || process.env.YM_API_TOKEN;
@@ -132,15 +140,29 @@ function createVoiceHandler(deps) {
       // סשן שמור (היסטוריה) נטען רק אחרי שנבדק שהמתקשר אישר שמירת נתונים
       const cachedSession = conversationHistory.get(userPhone);
       const preflightStartedAt = Date.now();
-      const timedPreflight = (label, promise) => Promise.resolve(promise).finally(() => {
-        console.log(`⏱️ [Preflight] ${label}: ${Date.now() - preflightStartedAt}ms מתחילת הבדיקות`);
-      });
+      const timedPreflight = (label, promise) => {
+        const stageStartedAt = Date.now();
+        return Promise.resolve(promise).then((value) => {
+          recordPhase(`preflight.${label}`, stageStartedAt, "ok");
+          return value;
+        }, (error) => {
+          recordPhase(`preflight.${label}`, stageStartedAt, "error", { code: error?.code || null, http_status: error?.response?.status || null });
+          throw error;
+        }).finally(() => {
+          console.log(`⏱️ [Preflight] ${label}: ${Date.now() - preflightStartedAt}ms מתחילת הבדיקות`);
+        });
+      };
       const [isBanned, consentAtStart, downloadedAudio, settings] = await Promise.all([
         timedPreflight("בדיקת חסימה", isAdminUser ? Promise.resolve(false) : localBannedUsers.has(userPhone) ? Promise.resolve(true) : supabase.isUserBanned(userPhone)),
         timedPreflight("בדיקת הסכמה", supabase.getConsent(userPhone)),
-        downloadFirstRecording(token, sentRecordingPath ? [sentRecordingPath] : []),
+        downloadFirstRecording(token, sentRecordingPath ? [sentRecordingPath] : [], trace),
         timedPreflight("טעינת הגדרות", supabase.getSettings())
       ]);
+      recordPhase("preflight_parallel_wall", preflightStartedAt, "ok", {
+        recording_path_present: Boolean(sentRecordingPath), audio_bytes: downloadedAudio?.byteLength || 0,
+        consent_state: consentAtStart || "unknown", banned: Boolean(isBanned),
+        maintenance: Boolean(settings?.maintenance)
+      });
       console.log(`⏱️ [Preflight] כל הבדיקות הושלמו בתוך ${Date.now() - preflightStartedAt}ms`);
   
       if (isBanned) {
@@ -157,6 +179,7 @@ function createVoiceHandler(deps) {
         ? await supabase.loadSession(userPhone)
         : null;
       if (!cachedSession && consentAtStart === "accepted") {
+        recordPhase("session_load", sessionLoadStartedAt, savedSession ? "ok" : "empty", { history_items: savedSession?.history?.length || 0 });
         console.log(`⏱️ [Session Timing] טעינת סשן Supabase: ${Date.now() - sessionLoadStartedAt}ms`);
       }
   
@@ -393,11 +416,17 @@ function createVoiceHandler(deps) {
           if (transcribedText) {
             userSession.language = detectSpeechLanguage(alternative, transcribedText);
           }
+          recordPhase("deepgram_primary", sttStart, transcribedText ? "ok" : "empty", {
+            audio_bytes: audioBuffer?.byteLength || 0, transcript_chars: transcribedText.length,
+            language: userSession.language || "unknown"
+          });
           console.log(`✅ [Deepgram] התמלול הושלם תוך ${Date.now() - sttStart}ms (${transcribedText.length} תווים)`);
         } catch (err) {
+          recordPhase("deepgram_primary", sttStart, "error", { http_status: err?.response?.status || null, code: err?.code || null });
           console.error(`❌ [Deepgram Error] status=${err?.response?.status || "n/a"}, code=${err?.code || "n/a"}`);
         }
       } else {
+        trace?.record("deepgram_primary", 0, "skipped", { reason: "missing_api_key" });
         console.warn("⚠️ [Deepgram] חסר DEEPGRAM_API_KEY");
       }
   
@@ -419,6 +448,7 @@ function createVoiceHandler(deps) {
       // short Hebrew answers (for example "כן") into English-looking words.
       // Retry ambiguous consent utterances with Hebrew-only recognition.
       if (consentAtStart !== "accepted" && !parseConsentAnswer(normalizedTranscription) && audioBuffer && deepgramApiKey) {
+        const consentRetryStartedAt = Date.now();
         try {
           const firstConsentTranscript = transcribedText;
           const hebrewParams = new URLSearchParams({
@@ -445,7 +475,11 @@ function createVoiceHandler(deps) {
             transcribedText = hebrewTranscript;
             normalizedTranscription = hebrewNormalized;
           }
+          recordPhase("deepgram_consent_hebrew_retry", consentRetryStartedAt, hebrewDecision ? "accepted" : "ambiguous", {
+            transcript_chars: hebrewTranscript.length, decision: hebrewDecision || "ambiguous"
+          });
         } catch (fallbackError) {
+          recordPhase("deepgram_consent_hebrew_retry", consentRetryStartedAt, "error", { http_status: fallbackError?.response?.status || null, code: fallbackError?.code || null });
           console.warn(`[Consent STT Fallback] Hebrew retry failed: status=${fallbackError?.response?.status || "n/a"} code=${fallbackError?.code || "n/a"}`);
         }
       }
@@ -460,6 +494,7 @@ function createVoiceHandler(deps) {
   
       const consentRecheckStartedAt = Date.now();
       let consentStatus = await supabase.getConsent(userPhone);
+      recordPhase("consent_recheck", consentRecheckStartedAt, consentStatus ? "ok" : "unknown", { consent_state: consentStatus || "unknown" });
       console.log(`⏱️ [Consent Timing] בדיקה חוזרת לפני עיבוד: ${Date.now() - consentRecheckStartedAt}ms`);
       if (consentStatus === "withdrawal_pending") {
         // Recover an interrupted self-deletion on the next contact. Never ask for
@@ -1043,6 +1078,10 @@ function createVoiceHandler(deps) {
         }
       }
   
+      recordPhase("context_lookup", contextLookupStartedAt, "ok", {
+        recall_requested: Boolean(isRecallRequested), profile_requested: Boolean(isProfileRequested),
+        summary_requested: Boolean(isSummaryRequested), context_found: Boolean(previousContext)
+      });
       console.log(`⏱️ [Context Timing] שליפת הקשר הסתיימה בתוך ${Date.now() - contextLookupStartedAt}ms`);
       const isDeepRequested = isProfileRequested || config.deepDetailsTriggers.some((t) => normalizedTranscription.includes(t));
       const aiBudget = isProfileRequested ? 45000 : AI_BUDGET_MS;
@@ -1068,6 +1107,9 @@ function createVoiceHandler(deps) {
       let acceptedInitiativeContext = null;
       try {
         const factsResult = await memoryFactsPromise;
+        recordPhase("memory_facts_lookup", memoryFactsStartedAt, factsResult.error ? "error" : (factsResult.value?.status || "ok"), {
+          facts_count: factsResult.value?.rows?.length || 0
+        });
         console.log(`⏱️ [Memory Facts Timing] שליפת עובדות: ${Date.now() - memoryFactsStartedAt}ms (כולל זמן חפיפה)`);
         if (factsResult.error) throw factsResult.error;
         const factsLookup = factsResult.value;
@@ -1255,6 +1297,9 @@ function createVoiceHandler(deps) {
                   if (text) {
                     finalAnswerText = text;
                     usedModelName = `gemini (${effectiveModel}, Action Mode)`;
+                    recordPhase("gemini_action_mode", mStart, "ok", {
+                      model: effectiveModel, tool_calls: toolCallsExecuted, response_chars: text.length, attempt: k + 1
+                    });
                     console.log(`✅ [Gemini Action Mode] הצליח תוך ${Date.now() - mStart}ms | כלים: ${toolCallsExecuted}`);
                     return true;
                   }
@@ -1270,12 +1315,16 @@ function createVoiceHandler(deps) {
                   const signature = JSON.stringify([call.name, args]);
                   const duplicate = executedActionSignatures.has(signature);
                   executedActionSignatures.add(signature);
+                  const toolStartedAt = Date.now();
                   const result = duplicate
                     ? { ok: false, error: "duplicate_tool_call" }
                     : await actionExecutor.execute(call.name, args, {
                         phone: userPhone,
                         userText: transcribedText
                       });
+                  trace?.record("action_tool", Date.now() - toolStartedAt, result.ok ? "ok" : "error", {
+                    tool: call.name, duplicate, outcome: result.ok ? "ok" : result.error || "failed"
+                  });
                   functionResponseParts.push({ functionResponse: { name: call.name, response: result } });
                   toolCallsExecuted++;
                   if (!result.ok) actionFailed = true;
@@ -1311,6 +1360,9 @@ function createVoiceHandler(deps) {
                 }
               }
             } catch (err) {
+              recordPhase("gemini_action_mode", mStart, "error", {
+                model: effectiveModel, attempt: k + 1, http_status: err?.response?.status || null, code: err?.code || null
+              });
               console.warn(`⚠️ [Gemini Action Mode] נכשל במפתח #${k + 1} (${Date.now() - mStart}ms):`, safeErrorMeta(err));
             }
           }
@@ -1442,6 +1494,7 @@ function createVoiceHandler(deps) {
       const conversationSavePromise = Promise.resolve().then(() => supabase.logConversation(
         userPhone, transcribedText, finalAnswerText, usedModelName, userSession.userName, userSession.userCity
       )).then((saved) => {
+        recordPhase("conversation_persist", conversationSaveStartedAt, saved === false ? "error" : "ok");
         if (saved === false) {
           console.error("❌ [Conversation Memory] שמירת השיחה נכשלה; יש לבדוק את חיבור Supabase והרשאות conversation_logs");
         }
@@ -1616,7 +1669,16 @@ function createVoiceHandler(deps) {
       if (userSession.history.length > 12) userSession.history = userSession.history.slice(-12);
       conversationHistory.set(userPhone, userSession);
   
-      const ttsSuccess = await generateAndUploadGoogleTts(finalAnswerText, token, callerAudioId, audioTargetFolder, userSession.language === "en" ? "en" : "he");
+      if (trace?.meta) Object.assign(trace.meta, {
+        transcript_chars: transcribedText.length, detected_language: userSession.language || "unknown",
+        model: usedModelName, answer_chars: finalAnswerText.length
+      });
+      const ttsStartedAt = Date.now();
+      const ttsSuccess = await generateAndUploadGoogleTts(finalAnswerText, token, callerAudioId, audioTargetFolder, userSession.language === "en" ? "en" : "he", trace);
+      recordPhase("tts_total", ttsStartedAt, ttsSuccess ? "ok" : "fallback", {
+        text_chars: finalAnswerText.length, language: userSession.language === "en" ? "en" : "he"
+      });
+      if (trace?.meta) trace.meta.tts_success = Boolean(ttsSuccess);
       // Do not send playback until the conversation write has settled, but let it overlap TTS.
       await conversationSavePromise;
       console.log(`⏱️ [Conversation Memory] שמירת השיחה הסתיימה בתוך ${Date.now() - conversationSaveStartedAt}ms (במקביל ל-TTS)`);
@@ -1628,6 +1690,9 @@ function createVoiceHandler(deps) {
       console.warn("⚠️ [TTS Fallback] נופל להקראת טקסט רגילה עבור [caller]");
       return sendYemotTtsResponse(res, finalAnswerText, targetReturnFolder);
     } catch (error) {
+      trace?.record("voice_handler_error", Date.now() - reqStart, "error", {
+        http_status: error?.response?.status || null, code: error?.code || null, name: error?.name || "Error"
+      });
       console.error(`❌ [Server Fatal Error] (${Date.now() - reqStart}ms): status=${error?.response?.status || "n/a"}, code=${error?.code || "n/a"}`);
       return sendYemotTtsResponse(res, "אני מתנצל חלה שגיאה במערכת אנא נסה שנית", "1");
     }
@@ -1635,12 +1700,14 @@ function createVoiceHandler(deps) {
   
   // שמירה אחרי כל בקשה (לא חוסמת את התשובה לימות המשיח)
   async function persistCurrentSession(req) {
+    const persistStartedAt = Date.now();
     const params = { ...(req.query || {}), ...(req.body || {}) };
     const phone = normalizePhone(params.ApiPhone || params.phone);
     if (!phone) return;
     const session = conversationHistory.get(phone);
     if (!session || !session.consented) return;
     const saved = await supabase.saveSession(phone, session);
+    req.performanceTrace?.record("session_persist", Date.now() - persistStartedAt, saved === false ? "error" : "ok");
     if (saved === false) {
       console.error("❌ [Session Memory] שמירת הסשן נכשלה ב-Supabase");
     }
@@ -1661,7 +1728,9 @@ function createVoiceHandler(deps) {
       finally { await persistCurrentSession(req); }
     }
   
+    const queuedAt = Date.now();
     const queuedRequest = callerRequestQueue.run(callerPhone, async () => {
+      req.performanceTrace?.record("same_caller_queue_wait", Date.now() - queuedAt, "ok");
       try {
         return await handleAudioRequestCore(req, res);
       } finally {
