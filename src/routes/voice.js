@@ -947,12 +947,14 @@ function createVoiceHandler(deps) {
   
         console.log(`🎵 [SongIntent] בקשת שיר ישירה זוהתה (${songIntent.recommendation ? "המלצה" : "שם/אמן"})`);
         let quotaBlockedUntil = null;
+        let quotaFailureReason = null;
         const quotaToken = req.performanceTrace?.requestId || `${callerAudioId || "song"}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
         const played = await downloadAndUploadToYemot(songTarget, token, callerAudioId, audioTargetFolder, {
           beforeUpload: async () => {
             const quota = await supabase.claimSongUpload(userPhone, quotaToken);
             if (!quota.allowed) {
               quotaBlockedUntil = quota.retryAt || null;
+              quotaFailureReason = quota.reason || "limit";
               console.log(`⛔ [Song quota] חסימת העלאה חדשה; reason=${quota.reason || "limit"}`);
               return false;
             }
@@ -962,6 +964,9 @@ function createVoiceHandler(deps) {
             supabase.completeSongUpload(userPhone, reservation, uploaded.title, uploaded.fileName),
           onUploadFailure: async (reservation) => supabase.releaseSongUpload(userPhone, reservation)
         });
+        if (!played && quotaFailureReason === "database_error") {
+          return sendYemotTtsResponse(res, "כרגע לא הצלחתי לבדוק את מכסת העלאת השירים. לא העליתי שיר כדי לא לעקוף את ההגבלה. נסה שוב מאוחר יותר", targetReturnFolder);
+        }
         if (!played && quotaBlockedUntil !== null) {
           const retry = new Date(quotaBlockedUntil);
           const retryText = Number.isNaN(retry.getTime())
