@@ -44,7 +44,7 @@ test("recognizes download-style song requests", () => {
     name: "זושה", recommendation: false
   });
   assert.deepEqual(detectSongIntent("תורידי לי את השיר"), {
-    name: null, recommendation: true
+    name: "", recommendation: false
   });
   assert.equal(isExplicitSongRequest("תוריד לי את השיר של זושה"), true);
 });
