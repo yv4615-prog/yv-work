@@ -160,25 +160,33 @@ function createAudioService({ axios, ffmpeg, workDir, sanitizeYemotText, safeErr
       // Google TTS and WAV conversion are independent per chunk. Two workers shorten
       // long answers without flooding the TTS endpoint or spawning unbounded ffmpeg jobs.
       const workerCount = Math.min(2, chunks.length);
+      let googleFetchMs = 0;
+      let wavConvertMs = 0;
+      const chunkProcessingStartedAt = Date.now();
       const workers = Array.from({ length: workerCount }, (_, workerIndex) => (async () => {
         for (let i = workerIndex; i < chunks.length; i += workerCount) {
           const { rawPath, partPath } = partWavFiles[i];
           const googleTtsUrl = `https://translate.google.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(chunks[i])}&tl=${lang}&client=tw-ob`;
+          const fetchStartedAt = Date.now();
           const response = await axios.get(googleTtsUrl, {
             responseType: "arraybuffer",
             headers: { "User-Agent": "Mozilla/5.0" },
             timeout: 15000
           });
+          googleFetchMs += Date.now() - fetchStartedAt;
           if (!response.data || response.data.byteLength === 0) {
             throw new Error(`Google TTS returned an empty audio file for chunk ${i}`);
           }
           fs.writeFileSync(rawPath, Buffer.from(response.data));
+          const convertStartedAt = Date.now();
           await convertToYemotWav(rawPath, partPath);
+          wavConvertMs += Date.now() - convertStartedAt;
         }
       })());
       const workerResults = await Promise.allSettled(workers);
       const failedWorker = workerResults.find((result) => result.status === "rejected");
       if (failedWorker) throw failedWorker.reason;
+      console.log(`⏱️ [TTS Timing] יצירה והמרה: wall=${Date.now() - chunkProcessingStartedAt}ms | Google=${googleFetchMs}ms | FFmpeg=${wavConvertMs}ms | chunks=${chunks.length}`);
   
       console.log(`🎙️ [Google-TTS] שלב 2/3: איחוד ${partWavFiles.length} מקטעים...`);
       await concatWavFiles(partWavFiles.map(({ partPath }) => partPath), convertedFilePath);
@@ -202,12 +210,14 @@ function createAudioService({ axios, ffmpeg, workDir, sanitizeYemotText, safeErr
         path: uploadPath
       }).toString()}`;
   
+      const uploadStartedAt = Date.now();
       const uploadRes = await axios.post(uploadUrl, form, {
         headers: form.getHeaders(),
         timeout: 30000,
         maxBodyLength: Infinity,
         maxContentLength: Infinity
       });
+      console.log(`⏱️ [TTS Timing] העלאה לימות: ${Date.now() - uploadStartedAt}ms`);
       console.log(`📬 [Yemot Upload] התקבלה תגובה | messageCode=${uploadRes.data?.messageCode ?? "n/a"} | size=${uploadRes.data?.size ?? "n/a"}`);
   
       if (uploadRes.data?.messageCode && String(uploadRes.data.messageCode) !== "0") {
