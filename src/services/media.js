@@ -616,14 +616,14 @@ function createYoutubeService({ axios, supabase, workDir, rootDir, convertToYemo
       fs.chmodSync(tempPath, 0o600);
       fs.accessSync(tempPath, fs.constants.R_OK | fs.constants.W_OK);
 
-      const contents = fs.readFileSync(tempPath, "utf8").replace(/^\\uFEFF/, "");
-      const records = contents.split(/\\r?\\n/).filter((line) => {
+      const contents = fs.readFileSync(tempPath, "utf8").replace(/^\uFEFF/, "");
+      const records = contents.split(/\r?\n/).filter((line) => {
         if (!line || (line.startsWith("#") && !line.startsWith("#HttpOnly_"))) return false;
         const cookieLine = line.startsWith("#HttpOnly_") ? line.slice("#HttpOnly_".length) : line;
-        const fields = cookieLine.split("\\t");
+        const fields = cookieLine.split("\t");
         return fields.length >= 7 && Boolean(fields[0]) &&
           /^(TRUE|FALSE)$/i.test(fields[1]) && fields[2].startsWith("/") &&
-          /^(TRUE|FALSE)$/i.test(fields[3]) && /^\\d+$/.test(fields[4]) && Boolean(fields[5]);
+          /^(TRUE|FALSE)$/i.test(fields[3]) && /^\d+$/.test(fields[4]) && Boolean(fields[5]);
       });
       if (!records.length) throw new Error("cookie_file_format_invalid");
 
