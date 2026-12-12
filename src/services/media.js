@@ -181,7 +181,7 @@ function createAudioService({ axios, ffmpeg, workDir, sanitizeYemotText, safeErr
       if (failedWorker) throw failedWorker.reason;
   
       console.log(`🎙️ [Google-TTS] שלב 2/3: איחוד ${partWavFiles.length} מקטעים...`);
-      await concatWavFiles(partWavFiles, convertedFilePath);
+      await concatWavFiles(partWavFiles.map(({ partPath }) => partPath), convertedFilePath);
   
       const stat = fs.statSync(convertedFilePath);
       console.log(`📄 [WAV Check] קובץ השמע מוכן | גודל: ${stat.size} bytes`);
