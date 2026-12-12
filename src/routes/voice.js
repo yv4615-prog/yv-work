@@ -991,6 +991,12 @@ function createVoiceHandler(deps) {
         }
       } else {
         const relatedKeywords = expandSemanticTokens(extractTopicKeywords(transcribedText)).slice(0, 8);
+        // Fetch the latest turn concurrently with the related-memory search. It is only
+        // consumed when the search has no matches, so there is no serial fallback wait.
+        const latestConversationPromise = supabase.getLatestConversationForToday(userPhone).then(
+          (value) => ({ value }),
+          (error) => ({ error })
+        );
         const lookup = relatedKeywords.length
           ? await supabase.searchAllConversationsDetailed(userPhone, relatedKeywords, 8)
           : { status: "ok", rows: [] };
@@ -1011,8 +1017,9 @@ function createVoiceHandler(deps) {
           void supabase.recordTelemetry({ event_type: "memory_lookup", component: "memory", status: "error", details: { operation: "related_context", result: lookup.status } });
           previousContext = { memoryUnavailable: true };
         } else {
-          const lastConv = await supabase.getLatestConversationForToday(userPhone);
-          if (lastConv) previousContext = lastConv;
+          const latestResult = await latestConversationPromise;
+          if (latestResult.error) throw latestResult.error;
+          if (latestResult.value) previousContext = latestResult.value;
         }
       }
   
@@ -1407,12 +1414,20 @@ function createVoiceHandler(deps) {
   
       console.log(`💬 [Answer Ready] מודל: ${usedModelName} | אורך: ${finalAnswerText.length} תווים | זמן ביניים: ${Date.now() - reqStart}ms`);
   
-      const conversationSaved = await supabase.logConversation(
+      // Start durable conversation logging now, but overlap it with TTS generation.
+      // We still await the write before returning the playback command, preserving persistence.
+      const conversationSaveStartedAt = Date.now();
+      const conversationSavePromise = Promise.resolve().then(() => supabase.logConversation(
         userPhone, transcribedText, finalAnswerText, usedModelName, userSession.userName, userSession.userCity
-      );
-      if (conversationSaved === false) {
-        console.error("❌ [Conversation Memory] שמירת השיחה נכשלה; יש לבדוק את חיבור Supabase והרשאות conversation_logs");
-      }
+      )).then((saved) => {
+        if (saved === false) {
+          console.error("❌ [Conversation Memory] שמירת השיחה נכשלה; יש לבדוק את חיבור Supabase והרשאות conversation_logs");
+        }
+        return saved;
+      }).catch((saveError) => {
+        console.error("❌ [Conversation Memory] שגיאה בשמירת השיחה:", safeErrorMeta(saveError));
+        return false;
+      });
       // Structured memory persistence is independent from conversation-log persistence.
       // A failed transcript log must not discard an explicitly stated project decision or constraint.
       if (shouldGenerateConversationTopicSummary(transcribedText)) {
@@ -1580,6 +1595,9 @@ function createVoiceHandler(deps) {
       conversationHistory.set(userPhone, userSession);
   
       const ttsSuccess = await generateAndUploadGoogleTts(finalAnswerText, token, callerAudioId, audioTargetFolder, userSession.language === "en" ? "en" : "he");
+      // Do not send playback until the conversation write has settled, but let it overlap TTS.
+      await conversationSavePromise;
+      console.log(`⏱️ [Conversation Memory] שמירת השיחה הסתיימה בתוך ${Date.now() - conversationSaveStartedAt}ms (במקביל ל-TTS)`);
       if (ttsSuccess) {
         console.log(`🏁 [Request Complete] קובץ TTS מוכן עבור [caller] תוך ${Date.now() - reqStart}ms`);
         return sendYemotFileResponse(res, audioTargetFolder, callerAudioId, targetReturnFolder);
