@@ -488,6 +488,52 @@ function scoreSongLibraryMatch(requestedTitle, savedTitle) {
   return matched / Math.max(requested.length, saved.length);
 }
 
+async function claimSongUpload(phone, requestToken) {
+  if (!ENABLED || !phone || !requestToken) return { allowed: false, reason: "unavailable" };
+  try {
+    const response = await http.post("/rpc/claim_song_upload", {
+      p_phone: String(phone), p_request_token: String(requestToken)
+    }, { timeout: 5000 });
+    const row = Array.isArray(response.data) ? response.data[0] : response.data;
+    return {
+      allowed: Boolean(row?.allowed),
+      retryAt: row?.retry_at || null,
+      reason: row?.reason || null
+    };
+  } catch (err) {
+    console.error("❌ [Song quota] לא ניתן לבדוק מכסה:", safeErrorMeta(err));
+    return { allowed: false, reason: "database_error" };
+  }
+}
+
+async function completeSongUpload(phone, requestToken, title = null, fileName = null) {
+  if (!ENABLED || !phone || !requestToken) return false;
+  try {
+    const response = await http.post("/rpc/complete_song_upload", {
+      p_phone: String(phone), p_request_token: String(requestToken),
+      p_title: title ? String(title).slice(0, 240) : null,
+      p_file_name: fileName ? String(fileName).slice(0, 80) : null
+    }, { timeout: 5000 });
+    return response.data === true || response.data?.[0] === true;
+  } catch (err) {
+    console.error("❌ [Song quota] לא ניתן לאשר העלאה מוצלחת:", safeErrorMeta(err));
+    return false;
+  }
+}
+
+async function releaseSongUpload(phone, requestToken) {
+  if (!ENABLED || !phone || !requestToken) return false;
+  try {
+    await http.post("/rpc/release_song_upload", {
+      p_phone: String(phone), p_request_token: String(requestToken)
+    }, { timeout: 4000 });
+    return true;
+  } catch (err) {
+    console.warn("⚠️ [Song quota] לא ניתן לשחרר שמירת מכסה:", safeErrorMeta(err));
+    return false;
+  }
+}
+
 async function getSongCache(title, yemotFolder = "1") {
   const normalizedTitle = normalizeSongLookupTitle(title);
   if (!ENABLED || normalizedTitle.length < 2 || /^https?:\/\//i.test(String(title || ""))) return null;
@@ -1053,6 +1099,9 @@ module.exports = {
   cancelUserTask,
   getSongCache,
   saveSongCache,
+  claimSongUpload,
+  completeSongUpload,
+  releaseSongUpload,
   reserveSongFileNumber,
   getSongByVideoId,
   getSongByFileName,
