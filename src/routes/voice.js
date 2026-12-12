@@ -397,7 +397,42 @@ function createVoiceHandler(deps) {
         );
       }
   
-      const normalizedTranscription = normalizeText(transcribedText);
+      let normalizedTranscription = normalizeText(transcribedText);
+
+      // Consent prompts are Hebrew. Multilingual recognition can transliterate
+      // short Hebrew answers (for example "כן") into English-looking words.
+      // Retry ambiguous consent utterances with Hebrew-only recognition.
+      if (consentAtStart !== "accepted" && !parseConsentAnswer(normalizedTranscription) && audioBuffer && deepgramApiKey) {
+        try {
+          const firstConsentTranscript = transcribedText;
+          const hebrewParams = new URLSearchParams({
+            model: "nova-3",
+            language: "he",
+            smart_format: "true"
+          });
+          ["כן", "לא", "מאשר", "מאשרת", "מסכים", "מסכימה", "אישור"].forEach((term) => hebrewParams.append("keyterm", term));
+          const hebrewResponse = await axios.post(
+            `https://api.deepgram.com/v1/listen?${hebrewParams.toString()}`,
+            audioBuffer,
+            {
+              headers: { Authorization: `Token ${deepgramApiKey}`, "Content-Type": "audio/wav" },
+              timeout: 10000
+            }
+          );
+          const hebrewTranscript = String(hebrewResponse.data?.results?.channels?.[0]?.alternatives?.[0]?.transcript || "").trim();
+          const hebrewNormalized = normalizeText(hebrewTranscript);
+          const hebrewDecision = parseConsentAnswer(hebrewNormalized);
+          console.log(
+            `[Consent STT Fallback] first=${JSON.stringify(firstConsentTranscript)} hebrew=${JSON.stringify(hebrewTranscript)} decision=${hebrewDecision || "ambiguous"}`
+          );
+          if (hebrewTranscript && hebrewDecision) {
+            transcribedText = hebrewTranscript;
+            normalizedTranscription = hebrewNormalized;
+          }
+        } catch (fallbackError) {
+          console.warn(`[Consent STT Fallback] Hebrew retry failed: status=${fallbackError?.response?.status || "n/a"} code=${fallbackError?.code || "n/a"}`);
+        }
+      }
   
       // שער הסכמה: בלי אישור שמירת נתונים לא מעבדים כלום ולא שומרים כלום
       // חירום קודם לכל: בלי שמירה, בלי AI, ובלי שער הסכמה
