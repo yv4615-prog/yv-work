@@ -741,14 +741,14 @@ function createYoutubeService({ axios, supabase, workDir, rootDir, convertToYemo
     return [];
   }
   
-  async function searchYoutubeVideoIds(query) {
+  async function searchYoutubeVideoIds(query, resultLimit = 5) {
     const apiKey = process.env.YOUTUBE_API_KEY;
     const cacheKey = normalizeText(query);
     const cached = youtubeSearchCache.get(cacheKey);
     if (cached && Date.now() - cached.at < YOUTUBE_SEARCH_CACHE_TTL_MS) {
       const ids = Array.isArray(cached.videoIds) ? cached.videoIds : (cached.videoId ? [cached.videoId] : []);
       console.log(`⚡ [YouTube] תוצאות חיפוש מהמטמון: ${ids.length} סרטונים`);
-      return ids.slice(0, 5);
+      return ids.slice(0, resultLimit);
     }
     if (cached) youtubeSearchCache.delete(cacheKey);
 
@@ -761,12 +761,12 @@ function createYoutubeService({ axios, supabase, workDir, rootDir, convertToYemo
       for (const candidate of uniqueCandidates) {
         try {
           const response = await axios.get("https://www.googleapis.com/youtube/v3/search", {
-            params: { part: "snippet", type: "video", maxResults: 5, q: candidate, key: apiKey },
+            params: { part: "snippet", type: "video", maxResults: resultLimit, q: candidate, key: apiKey },
             timeout: 8000
           });
           const videoIds = [...new Set((response.data?.items || [])
             .map((item) => item?.id?.videoId)
-            .filter((id) => /^[0-9A-Za-z_-]{11}$/.test(String(id || ""))))].slice(0, 5);
+            .filter((id) => /^[0-9A-Za-z_-]{11}$/.test(String(id || ""))))].slice(0, resultLimit);
           if (!videoIds.length) {
             console.warn(`⚠️ [YouTube] Data API לא החזיר תוצאות עבור "${candidate}"`);
             continue;
@@ -797,7 +797,7 @@ function createYoutubeService({ axios, supabase, workDir, rootDir, convertToYemo
   }
 
   async function searchYoutubeVideoId(query, randomPick = false) {
-    const ids = await searchYoutubeVideoIds(query);
+    const ids = await searchYoutubeVideoIds(query, randomPick ? 15 : 5);
     if (!ids.length) return null;
     if (!randomPick) return ids[0];
     const available = ids.filter((id) => !recentRecommendedSongIds.includes(id));
