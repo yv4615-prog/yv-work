@@ -522,7 +522,7 @@ function createYoutubeService({ axios, supabase, workDir, rootDir, convertToYemo
       } catch (firstError) {
         let updated = false;
         try {
-          if (deadline - Date.now() > 120000) updated = await ensureYtDlp(true);
+          updated = await ensureYtDlp(true);
         } catch (updateError) {
           console.error("❌ [yt-dlp] עדכון נכשל:", safeErrorMeta(updateError));
         }
