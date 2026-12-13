@@ -644,14 +644,14 @@ function createYoutubeService({ axios, supabase, workDir, rootDir, convertToYemo
     }
   }
 
-  async function searchYoutubeVideoIdWithYtDlp(query) {
+  async function searchYoutubeVideoIdsWithYtDlp(query) {
     try {
       await ensureYtDlp();
     } catch (err) {
       console.error("❌ [YouTube Fallback] התקנת yt-dlp נכשלה:", ytDlpErrorSummary(err));
-      return null;
+      return [];
     }
-  
+
     const binary = resolveYtDlp();
     try {
       const stat = fs.statSync(binary);
@@ -661,14 +661,14 @@ function createYoutubeService({ axios, supabase, workDir, rootDir, convertToYemo
       console.log("🔧 [YouTube Fallback] בינארי yt-dlp זמין");
     } catch (err) {
       console.error("❌ [YouTube Fallback] בינארי לא זמין:", ytDlpErrorSummary(err));
-      return null;
+      return [];
     }
-  
+
     const variants = [String(query || "").trim()];
     if (/^זוש[אה]$/i.test(variants[0])) variants.push("Zusha", "Zusha music");
     const candidates = [...new Set(variants.filter(Boolean))];
     let refreshed = false;
-  
+
     for (const candidate of candidates) {
       const args = [
         "--no-warnings",
@@ -680,15 +680,14 @@ function createYoutubeService({ axios, supabase, workDir, rootDir, convertToYemo
         "--remote-components", "ejs:github",
         "--print", "%(id)s"
       ];
-  
-      // yt-dlp may rewrite its cookie jar when the process exits; never pass the Render secret directly.
+
       let cookieCopy = null;
       if (process.env.YTDLP_COOKIES_FILE) {
         try {
           cookieCopy = createWritableCookieCopy("search");
         } catch (cookieError) {
           console.warn("⚠️ [YouTube Fallback] בדיקת קובץ העוגיות נכשלה:", ytDlpErrorSummary(cookieError));
-          return null;
+          return [];
         }
         args.push("--cookies", cookieCopy.path);
         console.log(`🍪 [YouTube Fallback] קובץ עוגיות תקין ונגיש | bytes=${cookieCopy.bytes} | cookies=${cookieCopy.cookieCount} | writable=yes`);
@@ -698,97 +697,81 @@ function createYoutubeService({ axios, supabase, workDir, rootDir, convertToYemo
       if (process.env.YTDLP_PROXY) args.push("--proxy", process.env.YTDLP_PROXY);
 
       const runSearch = async () => {
-        const result = await runYtDlpCapture([
-          ...args,
-          "ytsearch5:" + candidate
-        ], 30000);
-        return result.stdout.split(/\r?\n/)
+        const result = await runYtDlpCapture([...args, "ytsearch5:" + candidate], 30000);
+        return [...new Set(result.stdout.split(/\r?\n/)
           .map((id) => id.trim())
-          .find((id) => /^[0-9A-Za-z_-]{11}$/.test(id)) || null;
+          .filter((id) => /^[0-9A-Za-z_-]{11}$/.test(id)))].slice(0, 5);
       };
-  
+
       try {
-        let videoId = null;
+        let videoIds = [];
         try {
-          videoId = await runSearch();
+          videoIds = await runSearch();
         } catch (firstError) {
           console.warn("⚠️ [YouTube Fallback] חיפוש yt-dlp נכשל; מנסה עדכון מאומת:", ytDlpErrorSummary(firstError));
         }
-  
-        // YouTube changes frequently. Refresh the binary once and retry the search,
-        // rather than returning no result with an outdated yt-dlp installation.
-        if (!videoId && !refreshed) {
+
+        if (!videoIds.length && !refreshed) {
           refreshed = true;
           try {
             const updated = await ensureYtDlp(true);
             if (updated) {
               console.log("🔁 [YouTube Fallback] yt-dlp עודכן ואומת; מנסה שוב");
-              videoId = await runSearch();
+              videoIds = await runSearch();
             }
           } catch (updateError) {
             console.warn("⚠️ [YouTube Fallback] עדכון yt-dlp נכשל:", ytDlpErrorSummary(updateError));
           }
         }
-  
-        if (videoId) {
-          console.log("✅ [YouTube Fallback] נמצא סרטון דרך yt-dlp עבור \"" + candidate + "\"");
-          return videoId;
+
+        if (videoIds.length) {
+          console.log(`✅ [YouTube Fallback] נמצאו ${videoIds.length} סרטונים דרך yt-dlp עבור "${candidate}"`);
+          return videoIds;
         }
-        console.warn("⚠️ [YouTube Fallback] yt-dlp לא החזיר מזהה עבור \"" + candidate + "\"");
+        console.warn("⚠️ [YouTube Fallback] yt-dlp לא החזיר מזהים עבור \"" + candidate + "\"");
       } catch (err) {
         console.warn("⚠️ [YouTube Fallback] ניסיון עבור \"" + candidate + "\" נכשל:", ytDlpErrorSummary(err));
       } finally {
         cookieCopy?.cleanup();
       }
     }
-    return null;
+    return [];
   }
   
-  async function searchYoutubeVideoId(query, randomPick = false) {
+  async function searchYoutubeVideoIds(query) {
     const apiKey = process.env.YOUTUBE_API_KEY;
     const cacheKey = normalizeText(query);
-    const chooseRandom = (ids) => {
-      const available = ids.filter((id) => !recentRecommendedSongIds.includes(id));
-      const pool = available.length ? available : ids;
-      if (!pool.length) return null;
-      const selected = pool[Math.floor(Math.random() * pool.length)];
-      recentRecommendedSongIds.push(selected);
-      if (recentRecommendedSongIds.length > 12) recentRecommendedSongIds.shift();
-      return selected;
-    };
     const cached = youtubeSearchCache.get(cacheKey);
     if (cached && Date.now() - cached.at < YOUTUBE_SEARCH_CACHE_TTL_MS) {
       const ids = Array.isArray(cached.videoIds) ? cached.videoIds : (cached.videoId ? [cached.videoId] : []);
       console.log(`⚡ [YouTube] תוצאות חיפוש מהמטמון: ${ids.length} סרטונים`);
-      return randomPick ? chooseRandom(ids) : (cached.videoId || ids[0] || null);
+      return ids.slice(0, 5);
     }
     if (cached) youtubeSearchCache.delete(cacheKey);
-  
+
     const startedAt = Date.now();
     const candidates = [String(query || "").trim()];
     if (/^זוש[אה]$/i.test(candidates[0])) candidates.push("Zusha", "Zusha music");
     const uniqueCandidates = [...new Set(candidates.filter(Boolean))];
-  
+
     if (apiKey) {
       for (const candidate of uniqueCandidates) {
         try {
           const response = await axios.get("https://www.googleapis.com/youtube/v3/search", {
-            params: { part: "snippet", type: "video", maxResults: randomPick ? 15 : 5, q: candidate, key: apiKey },
+            params: { part: "snippet", type: "video", maxResults: 5, q: candidate, key: apiKey },
             timeout: 8000
           });
-          const videoIds = (response.data?.items || [])
+          const videoIds = [...new Set((response.data?.items || [])
             .map((item) => item?.id?.videoId)
-            .filter((id) => /^[0-9A-Za-z_-]{11}$/.test(String(id || "")));
+            .filter((id) => /^[0-9A-Za-z_-]{11}$/.test(String(id || ""))))].slice(0, 5);
           if (!videoIds.length) {
             console.warn(`⚠️ [YouTube] Data API לא החזיר תוצאות עבור "${candidate}"`);
             continue;
           }
-          const videoId = videoIds[0];
-          youtubeSearchCache.set(cacheKey, { videoId, videoIds, at: Date.now() });
+          youtubeSearchCache.set(cacheKey, { videoId: videoIds[0], videoIds, at: Date.now() });
           if (youtubeSearchCache.size > 200) youtubeSearchCache.delete(youtubeSearchCache.keys().next().value);
-          const selected = randomPick ? chooseRandom(videoIds) : videoId;
           console.log(`🔎 [YouTube] נמצאו ${videoIds.length} תוצאות עבור "${candidate}" (${Date.now() - startedAt}ms)`);
-          return selected;
+          return videoIds;
         } catch (err) {
           console.warn(`⚠️ [YouTube] Data API נכשל עבור "${candidate}":`, safeErrorMeta(err));
         }
@@ -796,20 +779,32 @@ function createYoutubeService({ axios, supabase, workDir, rootDir, convertToYemo
     } else {
       console.warn("⚠️ [YouTube] חסר YOUTUBE_API_KEY; עובר לחיפוש yt-dlp");
     }
-  
+
     for (const candidate of uniqueCandidates) {
-      const fallbackId = await searchYoutubeVideoIdWithYtDlp(candidate);
-      if (fallbackId) {
-        youtubeSearchCache.set(cacheKey, { videoId: fallbackId, videoIds: [fallbackId], at: Date.now() });
+      const fallbackIds = await searchYoutubeVideoIdsWithYtDlp(candidate);
+      if (fallbackIds.length) {
+        youtubeSearchCache.set(cacheKey, { videoId: fallbackIds[0], videoIds: fallbackIds, at: Date.now() });
         if (youtubeSearchCache.size > 200) youtubeSearchCache.delete(youtubeSearchCache.keys().next().value);
-        console.log(`🔎 [YouTube] נמצא סרטון בחיפוש חלופי עבור "${candidate}" (${Date.now() - startedAt}ms)`);
-        return fallbackId;
+        console.log(`🔎 [YouTube] נמצאו ${fallbackIds.length} סרטונים בחיפוש חלופי עבור "${candidate}" (${Date.now() - startedAt}ms)`);
+        return fallbackIds;
       }
     }
     console.warn(`⚠️ [YouTube] לא נמצאו תוצאות באף מנוע חיפוש (${Date.now() - startedAt}ms)`);
-    return null;
+    return [];
   }
-  
+
+  async function searchYoutubeVideoId(query, randomPick = false) {
+    const ids = await searchYoutubeVideoIds(query);
+    if (!ids.length) return null;
+    if (!randomPick) return ids[0];
+    const available = ids.filter((id) => !recentRecommendedSongIds.includes(id));
+    const pool = available.length ? available : ids;
+    const selected = pool[Math.floor(Math.random() * pool.length)];
+    recentRecommendedSongIds.push(selected);
+    if (recentRecommendedSongIds.length > 12) recentRecommendedSongIds.shift();
+    return selected;
+  }
+
   const yemotSongFolderCache = new Map();
   const YEMOT_SONG_FOLDER_CACHE_TTL_MS = 30000;
   const songUploadInFlight = new Map();
@@ -847,7 +842,7 @@ function createYoutubeService({ axios, supabase, workDir, rootDir, convertToYemo
     targetFolder = String(targetFolder || process.env.TARGET_AUDIO_FOLDER || "1").replace(/^\/+|\/+$/g, "") || "1";
     const uniqueId = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const tempBase = path.join(WORK_DIR, `temp_song_${fileBaseName}_${uniqueId}`);
-    const tempWavPath = `${tempBase}_out.wav`;
+    let tempWavPath = "";
     let remoteFileName = "";
     let sharedCacheKey = null;
     let resolveSongFlight = null;
@@ -855,6 +850,19 @@ function createYoutubeService({ axios, supabase, workDir, rootDir, convertToYemo
     let quotaReservation = null;
     let quotaCommitted = false;
     let yemotUploadConfirmed = false;
+    let videoId = null;
+
+    const releaseCandidate = async () => {
+      if (quotaReservation && !quotaCommitted && !yemotUploadConfirmed && typeof quota.onUploadFailure === "function") {
+        await Promise.resolve(quota.onUploadFailure(quotaReservation)).catch(() => {});
+      }
+      quotaReservation = null;
+      if (resolveSongFlight) resolveSongFlight(false);
+      if (sharedCacheKey && songUploadInFlight.get(sharedCacheKey) === songFlightPromise) songUploadInFlight.delete(sharedCacheKey);
+      sharedCacheKey = null;
+      resolveSongFlight = null;
+      songFlightPromise = null;
+    };
 
     try {
       const cachedSong = await supabase.getSongCache(targetInput, targetFolder);
@@ -863,34 +871,73 @@ function createYoutubeService({ axios, supabase, workDir, rootDir, convertToYemo
         if (exists === true) return cachedSong.yemot_file_name;
       }
 
-      const legacySong = !/^https?:\/\//i.test(String(targetInput || ""))
-        ? await supabase.getSongCache(targetInput, "1") : null;
-      let videoId = getVideoIdFromUrl(targetInput) || legacySong?.youtube_video_id || null;
-      if (!videoId && !/^https?:\/\//i.test(String(targetInput || ""))) {
-        videoId = await searchYoutubeVideoId(targetInput);
-      }
-      if (!videoId) throw new Error(`לא נמצא סרטון מתאים עבור: ${String(targetInput || "").slice(0, 120)}`);
-      const videoUrl = `https://www.youtube.com/watch?v=${videoId}`;
+      const isUrl = /^https?:\/\//i.test(String(targetInput || ""));
+      const legacySong = !isUrl ? await supabase.getSongCache(targetInput, "1") : null;
+      const knownVideoId = getVideoIdFromUrl(targetInput) || legacySong?.youtube_video_id || null;
+      const videoIds = knownVideoId
+        ? [knownVideoId]
+        : (isUrl ? [] : await searchYoutubeVideoIds(targetInput));
+      if (!videoIds.length) throw new Error(`לא נמצאו סרטונים מתאימים עבור: ${String(targetInput || "").slice(0, 120)}`);
 
-      const byVideo = await supabase.getSongByVideoId(videoId, targetFolder);
-      if (byVideo && /^\d{3,}\.wav$/i.test(String(byVideo.yemot_file_name || ""))) {
-        const exists = await isYemotSongCached(token, targetFolder, byVideo.yemot_file_name);
-        if (exists === true) return byVideo.yemot_file_name;
+      let downloadedPath = null;
+      let selectedWavPath = null;
+      const candidates = [...new Set(videoIds)].slice(0, 5);
+
+      for (let index = 0; index < candidates.length; index++) {
+        const candidateId = candidates[index];
+        const byVideo = await supabase.getSongByVideoId(candidateId, targetFolder);
+        if (byVideo && /^\d{3,}\.wav$/i.test(String(byVideo.yemot_file_name || ""))) {
+          const exists = await isYemotSongCached(token, targetFolder, byVideo.yemot_file_name);
+          if (exists === true) return byVideo.yemot_file_name;
+        }
+
+        sharedCacheKey = `${targetFolder}:${candidateId}`;
+        if (songUploadInFlight.has(sharedCacheKey)) {
+          await songUploadInFlight.get(sharedCacheKey);
+          const afterFlight = await supabase.getSongByVideoId(candidateId, targetFolder);
+          if (afterFlight && await isYemotSongCached(token, targetFolder, afterFlight.yemot_file_name) === true) return afterFlight.yemot_file_name;
+        }
+
+        songFlightPromise = new Promise((resolve) => { resolveSongFlight = resolve; });
+        songUploadInFlight.set(sharedCacheKey, songFlightPromise);
+
+        if (typeof quota.beforeUpload === "function") {
+          quotaReservation = await quota.beforeUpload();
+          if (!quotaReservation) {
+            await releaseCandidate();
+            return false;
+          }
+        }
+
+        const attemptBase = `${tempBase}.${index + 1}`;
+        const attemptWavPath = `${attemptBase}_out.wav`;
+        try {
+          console.log(`📥 [Song Candidate] ניסיון ${index + 1}/${candidates.length} | videoId=${candidateId}`);
+          downloadedPath = await downloadAudioWithYtDlp(`https://www.youtube.com/watch?v=${candidateId}`, attemptBase, candidateId);
+          await convertToYemotWav(downloadedPath, attemptWavPath);
+          const wavSize = fs.statSync(attemptWavPath).size;
+          if (wavSize < 44) throw new Error("Converted WAV is empty or invalid");
+          videoId = candidateId;
+          selectedWavPath = attemptWavPath;
+          tempWavPath = attemptWavPath;
+          console.log(`✅ [Song Candidate] מועמד ${index + 1} עבר הורדה והמרה | wav_bytes=${wavSize}`);
+          break;
+        } catch (candidateError) {
+          console.warn(`⚠️ [Song Candidate] מועמד ${index + 1}/${candidates.length} נכשל | videoId=${candidateId} | ${ytDlpErrorSummary(candidateError)}`);
+          await releaseCandidate();
+          try {
+            for (const name of fs.readdirSync(WORK_DIR)) {
+              if (name.startsWith(path.basename(attemptBase) + ".")) fs.unlinkSync(path.join(WORK_DIR, name));
+            }
+            if (fs.existsSync(attemptWavPath)) fs.unlinkSync(attemptWavPath);
+          } catch (_) {}
+          downloadedPath = null;
+          selectedWavPath = null;
+          continue;
+        }
       }
 
-      sharedCacheKey = `${targetFolder}:${videoId}`;
-      if (songUploadInFlight.has(sharedCacheKey)) {
-        await songUploadInFlight.get(sharedCacheKey);
-        const afterFlight = await supabase.getSongByVideoId(videoId, targetFolder);
-        if (afterFlight && await isYemotSongCached(token, targetFolder, afterFlight.yemot_file_name) === true) return afterFlight.yemot_file_name;
-      }
-      if (typeof quota.beforeUpload === "function") {
-        quotaReservation = await quota.beforeUpload();
-        if (!quotaReservation) return false;
-      }
-
-      songFlightPromise = new Promise((resolve) => { resolveSongFlight = resolve; });
-      songUploadInFlight.set(sharedCacheKey, songFlightPromise);
+      if (!videoId || !selectedWavPath) throw new Error(`כל ${candidates.length} מועמדי YouTube נכשלו בהורדה או בהמרה`);
 
       const existingNames = await getYemotFolderFileNames(token, targetFolder);
       let maxNumber = -1;
@@ -901,12 +948,7 @@ function createYoutubeService({ axios, supabase, workDir, rootDir, convertToYemo
       const number = await supabase.reserveSongFileNumber(targetFolder, maxNumber + 1);
       remoteFileName = `${String(number).padStart(3, "0")}.wav`;
 
-      console.log(`🎵 [Song] מוריד ${videoId} ושומר בתיקייה ${targetFolder} בשם ${remoteFileName}`);
-      const downloadedPath = await downloadAudioWithYtDlp(videoUrl, tempBase, videoId);
-      await convertToYemotWav(downloadedPath, tempWavPath);
-      const wavSize = fs.statSync(tempWavPath).size;
-      if (wavSize < 44) throw new Error("המרת השיר ל-WAV נכשלה או יצרה קובץ ריק");
-
+      console.log(`🎵 [Song] מעלה ${videoId} לתיקייה ${targetFolder} בשם ${remoteFileName}`);
       const form = new FormData();
       form.append("file", fs.createReadStream(tempWavPath), { filename: remoteFileName, contentType: "audio/wav" });
       const uploadUrl = `https://www.call2all.co.il/ym/api/UploadFile?${new URLSearchParams({
@@ -949,7 +991,7 @@ function createYoutubeService({ axios, supabase, workDir, rootDir, convertToYemo
         for (const name of fs.readdirSync(WORK_DIR)) {
           if (name.startsWith(path.basename(tempBase) + ".")) fs.unlinkSync(path.join(WORK_DIR, name));
         }
-        if (fs.existsSync(tempWavPath)) fs.unlinkSync(tempWavPath);
+        if (tempWavPath && fs.existsSync(tempWavPath)) fs.unlinkSync(tempWavPath);
       } catch (cleanupError) {
         console.warn("⚠️ [Song Cleanup] כשל בניקוי קבצים זמניים:", safeErrorMeta(cleanupError));
       }
