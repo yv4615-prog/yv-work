@@ -3,7 +3,7 @@
 function normalizeSongText(value) {
   return String(value || "")
     .replace(/[\u0591-\u05C7]/g, "")
-    .replace(/[,.?!:;'"״׳`_\-*~#–—&?=<>/()\\[\\]{}]/g, " ")
+    .replace(/[,.?!:;'"״׳\`_\-*~#–—&?=<>/()\\[\\]{}]/g, " ")
     .replace(/ם/g, "מ")
     .replace(/ן/g, "נ")
     .replace(/ץ/g, "צ")
@@ -17,9 +17,7 @@ function normalizeSongText(value) {
 const QUESTION_WORDS = new Set(["מה", "איך", "מי", "למה", "איפה", "מתי", "כמה", "האם"].map(normalizeSongText));
 const SONG_VERBS = [
   "תשמיע", "תשמיעי", "תשמיעו", "השמע", "השמיע", "השמיעי", "השמיעו",
-  "תנגן", "תנגני", "נגן", "נגני", "תשים", "תשימי", "שים", "שימי",
-  "תפעיל", "תפעילי", "תפעילו", "הפעל", "הפעילי", "הפעילו",
-  "תוריד", "תורידי", "תורידו", "הורד", "הורידי", "הורידו", "להוריד"
+  "תנגן", "תנגני", "נגן", "נגני", "תשים", "תשימי", "שים"
 ];
 const NORMALIZED_SONG_VERBS = SONG_VERBS.map(normalizeSongText);
 const SONG_VERB_RE = new RegExp(
@@ -31,9 +29,7 @@ const RECOMMENDATION_PHRASES = [
   "תבחר לי שיר", "תבחר שיר", "תן לי שיר", "תני לי שיר",
   "תשמיע לי משהו", "תשמיע משהו", "תנגן לי משהו",
   "תפתיע אותי עם שיר", "תפתיע אותי", "בא לי שיר",
-  "משהו טוב לשמוע", "משהו לשמוע", "שיר אקראי",
-  "שים לי שיר", "תשים לי שיר", "תפעיל לי שיר", "תשמיע לי שיר", "תנגן לי שיר",
-  "שים לי מוזיקה", "תפעיל מוזיקה"
+  "משהו טוב לשמוע", "משהו לשמוע", "שיר אקראי"
 ].map(normalizeSongText);
 
 function cleanSongName(value) {
@@ -56,7 +52,7 @@ function detectSongIntent(value) {
   }
 
   let name = null;
-  const verb = norm.match(SONG_VERB_RE) || norm.match(/(?:^| )(?:אפשר|אתה יכול|את יכולה|תוכל|תוכלי) (להשמיע|לנגנ|לשמוע)(?: |$)(.*)$/);
+  const verb = norm.match(SONG_VERB_RE) || norm.match(/(?:^| )(?:אפשר|אתה יכול|את יכולה|תוכל|תוכלי) (להשמיע|לנגנ)(?: |$)(.*)$/);
   if (verb) {
     const verbWord = verb[1];
     const rest = verb[2].trim();
@@ -64,7 +60,7 @@ function detectSongIntent(value) {
     if (QUESTION_WORDS.has(firstWord)) return null;
     if ((verbWord === normalizeSongText("שים") || verbWord === normalizeSongText("תשים")) && firstWord === "לב") return null;
 
-    const strongPlaybackVerbs = new Set(["תשמיע", "תשמיעי", "תשמיעו", "תנגנ", "תנגני", "נגנ", "נגני", "תפעיל", "תפעילי", "תפעילו", "הפעל", "הפעילי", "הפעילו", "תוריד", "תורידי", "תורידו", "הורד", "הורידי", "הורידו", "להוריד", "להשמיע", "לנגנ", "לשמוע"]);
+    const strongPlaybackVerbs = new Set(["תשמיע", "תשמיעי", "תשמיעו", "תנגנ", "תנגני", "נגנ", "נגני", "להשמיע", "לנגנ"]);
     const hasSongMarker = /^(לי|לנו|את|שיר|משהו)( |$)/.test(rest) || strongPlaybackVerbs.has(verbWord);
     if (!hasSongMarker) return null;
     name = rest;
@@ -86,8 +82,7 @@ function isExplicitSongRequest(value) {
   if (detectSongIntent(norm)) return true;
 
   const hasSongObject = /(?:^| )(?:שיר|שירים|מוזיקה|משהו)(?: |$)/.test(norm);
-  const hasPlaybackVerb = NORMALIZED_SONG_VERBS.some((verb) => norm.split(" ").includes(verb)) ||
-    /(?:^| )(?:השמע|השמיעי|לשמוע)(?: |$)/.test(norm);
+  const hasPlaybackVerb = /(?:^| )(?:תשמיע|תשמיעי|תשמיעו|השמע|השמיעי|תנגנ|תנגני|נגנ|נגני|תשימ|תשימי|שימ)(?: |$)/.test(norm);
   const hasListenIntent = /(?:^| )(?:אני )?רוצה לשמוע(?: |$)/.test(norm) || /(?:^| )בא לי לשמוע(?: |$)/.test(norm);
   return hasSongObject && hasPlaybackVerb || hasListenIntent && hasSongObject;
 }
