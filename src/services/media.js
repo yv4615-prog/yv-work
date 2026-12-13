@@ -433,8 +433,9 @@ function createYoutubeService({ axios, supabase, workDir, rootDir, convertToYemo
   
   // yt-dlp משתמש כברירת מחדל בלקוחות המתוחזקים שלו. ניסיון fallback יחיד בלבד מונע ארבעה תהליכים סדרתיים.
   // אם כל הניסיונות נכשלים (לרוב yt-dlp ישן מדי), מתבצע עדכון מאומת אחד, לכל היותר פעם בשעה, ובסיבוב נוסף.
-  async function downloadAudioWithYtDlp(videoUrl, outBase, suppliedVideoId = null) {
+  async function downloadAudioWithYtDlp(videoUrl, outBase, suppliedVideoId = null, maxDurationMs = 90000) {
     const startedAt = Date.now();
+    const deadline = startedAt + Math.max(1000, Number(maxDurationMs) || 90000);
     const videoId = suppliedVideoId || getVideoIdFromUrl(videoUrl);
     const cacheKey = videoId ? crypto.createHash("sha256").update(videoId).digest("hex") : null;
     const cachedPath = findCachedAudio(videoId);
@@ -500,7 +501,9 @@ function createYoutubeService({ axios, supabase, workDir, rootDir, convertToYemo
         const attempt = attempts[i];
         try {
           console.log(`📥 [yt-dlp] ניסיון ${i + 1}/${attempts.length}: ${attempt.label}`);
-          await runYtDlp([...baseArgs, ...attempt.args, videoUrl]);
+          const remainingMs = deadline - Date.now();
+          if (remainingMs <= 1000) throw new Error("yt-dlp total download timeout");
+          await runYtDlp([...baseArgs, ...attempt.args, videoUrl], Math.min(90000, remainingMs));
           const found = fs.readdirSync(dir).find((name) => name.startsWith(prefix));
           if (!found) throw new Error("yt-dlp did not produce an audio file");
           return path.join(dir, found);
@@ -523,7 +526,7 @@ function createYoutubeService({ axios, supabase, workDir, rootDir, convertToYemo
       } catch (firstError) {
         let updated = false;
         try {
-          updated = await ensureYtDlp(true);
+          if (deadline - Date.now() > 120000) updated = await ensureYtDlp(true);
         } catch (updateError) {
           console.error("❌ [yt-dlp] עדכון נכשל:", safeErrorMeta(updateError));
         }
@@ -882,8 +885,14 @@ function createYoutubeService({ axios, supabase, workDir, rootDir, convertToYemo
       let downloadedPath = null;
       let selectedWavPath = null;
       const candidates = [...new Set(videoIds)].slice(0, 5);
+      const candidateDeadline = Date.now() + 180000;
 
       for (let index = 0; index < candidates.length; index++) {
+        const remainingBudgetMs = candidateDeadline - Date.now();
+        if (remainingBudgetMs <= 1000) {
+          console.warn(`⏱️ [Song Candidate] הסתיים תקציב ההורדה הכולל אחרי ${index} מועמדים`);
+          break;
+        }
         const candidateId = candidates[index];
         const byVideo = await supabase.getSongByVideoId(candidateId, targetFolder);
         if (byVideo && /^\d{3,}\.wav$/i.test(String(byVideo.yemot_file_name || ""))) {
@@ -913,7 +922,7 @@ function createYoutubeService({ axios, supabase, workDir, rootDir, convertToYemo
         const attemptWavPath = `${attemptBase}_out.wav`;
         try {
           console.log(`📥 [Song Candidate] ניסיון ${index + 1}/${candidates.length} | videoId=${candidateId}`);
-          downloadedPath = await downloadAudioWithYtDlp(`https://www.youtube.com/watch?v=${candidateId}`, attemptBase, candidateId);
+          downloadedPath = await downloadAudioWithYtDlp(`https://www.youtube.com/watch?v=${candidateId}`, attemptBase, candidateId, remainingBudgetMs);
           await convertToYemotWav(downloadedPath, attemptWavPath);
           const wavSize = fs.statSync(attemptWavPath).size;
           if (wavSize < 44) throw new Error("Converted WAV is empty or invalid");
