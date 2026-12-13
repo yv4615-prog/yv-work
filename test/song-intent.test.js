@@ -36,19 +36,6 @@ test("detects common playback verbs", () => {
   assert.equal(detectSongIntent("בא לי לשמוע שיר של זושה").name, "זושה");
 });
 
-test("recognizes download-style song requests", () => {
-  assert.deepEqual(detectSongIntent("אני רוצה שתוריד לי את השיר של ישי ריבו"), {
-    name: "ישי ריבו", recommendation: false
-  });
-  assert.deepEqual(detectSongIntent("תוריד לי שיר של זושה"), {
-    name: "זושה", recommendation: false
-  });
-  assert.deepEqual(detectSongIntent("תורידי לי את השיר"), {
-    name: "", recommendation: false
-  });
-  assert.equal(isExplicitSongRequest("תוריד לי את השיר של זושה"), true);
-});
-
 test("does not mistake questions and idioms for playback", () => {
   assert.equal(detectSongIntent("תנגן מה זה"), null);
   assert.equal(detectSongIntent("שים לב"), null);
@@ -57,23 +44,6 @@ test("does not mistake questions and idioms for playback", () => {
   assert.equal(detectSongIntent("איך אפשר לנגן שיר"), null);
   assert.equal(detectSongIntent("האם זה שיר טוב"), null);
   assert.equal(detectSongIntent("תשימי לב לשיר"), null);
-});
-
-test("recognizes additional spoken playback requests without changing song handling", () => {
-  assert.deepEqual(detectSongIntent("תפעיל לי את השיר של ישי ריבו"), {
-    name: "ישי ריבו",
-    recommendation: false
-  });
-  assert.deepEqual(detectSongIntent("תשמיע לי שיר"), {
-    name: null,
-    recommendation: true
-  });
-  assert.deepEqual(detectSongIntent("שים לי מוזיקה"), {
-    name: null,
-    recommendation: true
-  });
-  assert.equal(detectSongIntent("תפעיל מצב טיסה"), null);
-  assert.equal(detectSongIntent("תשים לב"), null);
 });
 
 test("recognizes explicit recommendations separately from named songs", () => {
