@@ -432,9 +432,8 @@ function createYoutubeService({ axios, supabase, workDir, rootDir, convertToYemo
   
   // yt-dlp משתמש כברירת מחדל בלקוחות המתוחזקים שלו. ניסיון fallback יחיד בלבד מונע ארבעה תהליכים סדרתיים.
   // אם כל הניסיונות נכשלים (לרוב yt-dlp ישן מדי), מתבצע עדכון מאומת אחד, לכל היותר פעם בשעה, ובסיבוב נוסף.
-  async function downloadAudioWithYtDlp(videoUrl, outBase, suppliedVideoId = null, maxDurationMs = 90000) {
+  async function downloadAudioWithYtDlp(videoUrl, outBase, suppliedVideoId = null) {
     const startedAt = Date.now();
-    const deadline = startedAt + Math.max(1000, Number(maxDurationMs) || 90000);
     const videoId = suppliedVideoId || getVideoIdFromUrl(videoUrl);
     const cacheKey = videoId ? crypto.createHash("sha256").update(videoId).digest("hex") : null;
     const cachedPath = findCachedAudio(videoId);
@@ -500,9 +499,7 @@ function createYoutubeService({ axios, supabase, workDir, rootDir, convertToYemo
         const attempt = attempts[i];
         try {
           console.log(`📥 [yt-dlp] ניסיון ${i + 1}/${attempts.length}: ${attempt.label}`);
-          const remainingMs = deadline - Date.now();
-          if (remainingMs <= 1000) throw new Error("yt-dlp total download timeout");
-          await runYtDlp([...baseArgs, ...attempt.args, videoUrl], Math.min(90000, remainingMs));
+          await runYtDlp([...baseArgs, ...attempt.args, videoUrl]);
           const found = fs.readdirSync(dir).find((name) => name.startsWith(prefix));
           if (!found) throw new Error("yt-dlp did not produce an audio file");
           return path.join(dir, found);
@@ -600,52 +597,6 @@ function createYoutubeService({ axios, supabase, workDir, rootDir, convertToYemo
     });
   }
   
-  // Creates a private, writable copy of the Netscape cookie jar for yt-dlp.
-  // Validation reports metadata only; cookie names, values and domains are never logged.
-  function createWritableCookieCopy(purpose = "search") {
-    let tempDir = null;
-    try {
-      const sourcePath = process.env.YTDLP_COOKIES_FILE;
-      if (!sourcePath) throw new Error("cookie_path_not_configured");
-      const sourceStat = fs.statSync(sourcePath);
-      if (!sourceStat.isFile() || sourceStat.size <= 0 || sourceStat.size > 10 * 1024 * 1024) {
-        throw new Error("cookie_file_size_or_type_invalid");
-      }
-
-      tempDir = fs.mkdtempSync(path.join(os.tmpdir(), `yt-cookies-${purpose}-`));
-      const tempPath = path.join(tempDir, "cookies.txt");
-      fs.copyFileSync(sourcePath, tempPath, fs.constants.COPYFILE_EXCL);
-      fs.chmodSync(tempPath, 0o600);
-      fs.accessSync(tempPath, fs.constants.R_OK | fs.constants.W_OK);
-
-      const contents = fs.readFileSync(tempPath, "utf8").replace(/^\uFEFF/, "");
-      const records = contents.split(/\r?\n/).filter((line) => {
-        if (!line || (line.startsWith("#") && !line.startsWith("#HttpOnly_"))) return false;
-        const cookieLine = line.startsWith("#HttpOnly_") ? line.slice("#HttpOnly_".length) : line;
-        const fields = cookieLine.split("\t");
-        return fields.length >= 7 && Boolean(fields[0]) &&
-          /^(TRUE|FALSE)$/i.test(fields[1]) && fields[2].startsWith("/") &&
-          /^(TRUE|FALSE)$/i.test(fields[3]) && /^\d+$/.test(fields[4]) && Boolean(fields[5]);
-      });
-      if (!records.length) throw new Error("cookie_file_format_invalid");
-
-      return {
-        path: tempPath,
-        bytes: sourceStat.size,
-        cookieCount: records.length,
-        cleanup() {
-          try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch (_) {}
-        }
-      };
-    } catch (err) {
-      if (tempDir) {
-        try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch (_) {}
-      }
-      const code = err?.code && /^[A-Z0-9_]+$/.test(err.code) ? err.code : "validation_failed";
-      throw new Error(`YouTube cookie file unavailable or invalid (${code})`);
-    }
-  }
-
   async function searchYoutubeVideoIdsWithYtDlp(query) {
     try {
       await ensureYtDlp();
@@ -683,16 +634,9 @@ function createYoutubeService({ axios, supabase, workDir, rootDir, convertToYemo
         "--print", "%(id)s"
       ];
 
-      let cookieCopy = null;
-      if (process.env.YTDLP_COOKIES_FILE) {
-        try {
-          cookieCopy = createWritableCookieCopy("search");
-        } catch (cookieError) {
-          console.warn("⚠️ [YouTube Fallback] בדיקת קובץ העוגיות נכשלה:", ytDlpErrorSummary(cookieError));
-          return [];
-        }
-        args.push("--cookies", cookieCopy.path);
-        console.log(`🍪 [YouTube Fallback] קובץ עוגיות תקין ונגיש | bytes=${cookieCopy.bytes} | cookies=${cookieCopy.cookieCount} | writable=yes`);
+      if (process.env.YTDLP_COOKIES_FILE && fs.existsSync(process.env.YTDLP_COOKIES_FILE)) {
+        args.push("--cookies", process.env.YTDLP_COOKIES_FILE);
+        console.log("🍪 [YouTube Fallback] קובץ עוגיות מוגדר לחיפוש");
       } else {
         console.warn("⚠️ [YouTube Fallback] חיפוש ללא קובץ עוגיות");
       }
@@ -700,46 +644,43 @@ function createYoutubeService({ axios, supabase, workDir, rootDir, convertToYemo
 
       const runSearch = async () => {
         const result = await runYtDlpCapture([...args, "ytsearch5:" + candidate], 30000);
-        return [...new Set(result.stdout.split(/\r?\n/)
+        return result.stdout.split(/\r?\n/)
           .map((id) => id.trim())
-          .filter((id) => /^[0-9A-Za-z_-]{11}$/.test(id)))].slice(0, 5);
+          .find((id) => /^[0-9A-Za-z_-]{11}$/.test(id)) || null;
       };
 
       try {
-        let videoIds = [];
+        let videoId = null;
         try {
-          videoIds = await runSearch();
+          videoId = await runSearch();
         } catch (firstError) {
           console.warn("⚠️ [YouTube Fallback] חיפוש yt-dlp נכשל; מנסה עדכון מאומת:", ytDlpErrorSummary(firstError));
         }
 
-        if (!videoIds.length && !refreshed) {
+        if (!videoId && !refreshed) {
           refreshed = true;
           try {
             const updated = await ensureYtDlp(true);
             if (updated) {
               console.log("🔁 [YouTube Fallback] yt-dlp עודכן ואומת; מנסה שוב");
-              videoIds = await runSearch();
+              videoId = await runSearch();
             }
           } catch (updateError) {
             console.warn("⚠️ [YouTube Fallback] עדכון yt-dlp נכשל:", ytDlpErrorSummary(updateError));
           }
         }
 
-        if (videoIds.length) {
-          console.log(`✅ [YouTube Fallback] נמצאו ${videoIds.length} סרטונים דרך yt-dlp עבור "${candidate}"`);
-          return videoIds;
+        if (videoId) {
+          console.log("✅ [YouTube Fallback] נמצא סרטון דרך yt-dlp עבור \"" + candidate + "\"");
+          return [videoId];
         }
-        console.warn("⚠️ [YouTube Fallback] yt-dlp לא החזיר מזהים עבור \"" + candidate + "\"");
+        console.warn("⚠️ [YouTube Fallback] yt-dlp לא החזיר מזהה עבור \"" + candidate + "\"");
       } catch (err) {
         console.warn("⚠️ [YouTube Fallback] ניסיון עבור \"" + candidate + "\" נכשל:", ytDlpErrorSummary(err));
-      } finally {
-        cookieCopy?.cleanup();
       }
     }
     return [];
   }
-  
   async function searchYoutubeVideoIds(query, resultLimit = 5) {
     const apiKey = process.env.YOUTUBE_API_KEY;
     const cacheKey = normalizeText(query);
