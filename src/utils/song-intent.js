@@ -3,7 +3,7 @@
 function normalizeSongText(value) {
   return String(value || "")
     .replace(/[\u0591-\u05C7]/g, "")
-    .replace(/[,.?!:;'"״׳\`_\-*~#–—&?=<>/()\\[\\]{}]/g, " ")
+    .replace(/[,.?!:;'"״׳`_\-*~#–—&?=<>/()\\[\\]{}]/g, " ")
     .replace(/ם/g, "מ")
     .replace(/ן/g, "נ")
     .replace(/ץ/g, "צ")
