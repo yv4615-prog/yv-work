@@ -2,15 +2,15 @@
 
 function normalizeSongText(value) {
   return String(value || "")
-    .replace(/[\u0591-\u05C7]/g, "")
-    .replace(/[,.?!:;'"״׳`_\-*~#–—&?=<>/()\\[\\]{}]/g, " ")
+    .replace(/[\\u0591-\\u05C7]/g, "")
+    .replace(/[,.?!:;'"״׳\x60_\\-*~#–—&?=<>/()\\[\\]{}]/g, " ")
     .replace(/ם/g, "מ")
     .replace(/ן/g, "נ")
     .replace(/ץ/g, "צ")
     .replace(/ף/g, "פ")
     .replace(/ך/g, "כ")
     .toLowerCase()
-    .replace(/\s+/g, " ")
+    .replace(/\\s+/g, " ")
     .trim();
 }
 
@@ -88,11 +88,11 @@ function isExplicitSongRequest(value) {
 }
 
 function parseSongRequest(value) {
-  const match = String(value || "").match(/(?:^|\n)\s*PLAY_SONG\s*[:_\-]?\s*([^\r\n]*)/i);
+  const match = String(value || "").match(/(?:^|\\n)\\s*PLAY_SONG\\s*[:_\\-]?\\s*([^\\r\\n]*)/i);
   if (!match) return null;
   return match[1]
-    .replace(/["'׳״*\`]/g, "")
-    .replace(/\s+/g, " ")
+    .replace(/["'׳״*\\x60]/g, "")
+    .replace(/\\s+/g, " ")
     .trim()
     .slice(0, 160);
 }
