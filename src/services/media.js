@@ -348,9 +348,12 @@ function createYoutubeService({ axios, supabase, workDir, rootDir, convertToYemo
   
   function runYtDlp(args, timeoutMs = 90000) {
     return new Promise((resolve, reject) => {
-      const child = spawn(resolveYtDlp(), args, { stdio: ["ignore", "pipe", "pipe"] });
+      const child = spawn(resolveYtDlp(), [...args, "--verbose"], { stdio: ["ignore", "pipe", "pipe"] });
       let stderr = "";
-      child.stderr.on("data", (d) => { stderr += d.toString(); });
+      child.stderr.on("data", (d) => {
+        // Keep a bounded tail only; verbose output can be large.
+        stderr = (stderr + d.toString()).slice(-24000);
+      });
       const timer = setTimeout(() => {
         child.kill("SIGKILL");
         reject(new Error("yt-dlp timeout"));
@@ -362,11 +365,21 @@ function createYoutubeService({ axios, supabase, workDir, rootDir, convertToYemo
       child.on("close", (code) => {
         clearTimeout(timer);
         if (code === 0) resolve();
-        else reject(new Error(`yt-dlp exit ${code}: ${stderr.trim().slice(-300)}`));
+        else {
+          // Keep only extractor/runtime diagnostics. Never log cookie, auth, proxy,
+          // request-header, URL-query, or other potentially sensitive debug lines.
+          const diagnostics = stderr.split(/\r?\n/)
+            .filter((line) => /(?:WARNING|ERROR): \[(?:youtube|jsc|js|pot)\]/i.test(line))
+            .filter((line) => !/(?:cookie|authorization|proxy|header|token|https?:\/\/)/i.test(line))
+            .map((line) => line.replace(/\s+/g, " ").slice(0, 500))
+            .slice(-8)
+            .join(" | ");
+          const tail = diagnostics || "no safe extractor diagnostic lines captured";
+          reject(new Error("yt-dlp exit " + code + ": " + tail));
+        }
       });
     });
   }
-  
   // תקציר שגיאה לאבחון. התוכן מגיע מ-yt-dlp וממערכת הקבצים, ולא מנתוני המתקשר
   function ytDlpErrorSummary(err) {
     const message = String(err?.message || err || "unknown error")
