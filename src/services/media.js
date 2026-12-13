@@ -362,7 +362,7 @@ function createYoutubeService({ axios, supabase, workDir, rootDir, convertToYemo
       child.on("close", (code) => {
         clearTimeout(timer);
         if (code === 0) resolve();
-        else reject(new Error("yt-dlp exit " + code + ": " + stderr.trim().slice(-300)));
+        else reject(new Error(`yt-dlp exit ${code}: ${stderr.trim().slice(-300)}`));
       });
     });
   }
@@ -642,6 +642,7 @@ function createYoutubeService({ axios, supabase, workDir, rootDir, convertToYemo
       }
       if (process.env.YTDLP_PROXY) args.push("--proxy", process.env.YTDLP_PROXY);
 
+      // Search with the same optional network/session settings used for downloads.
       const runSearch = async () => {
         const result = await runYtDlpCapture([
           ...args,
@@ -660,6 +661,8 @@ function createYoutubeService({ axios, supabase, workDir, rootDir, convertToYemo
           console.warn("⚠️ [YouTube Fallback] חיפוש yt-dlp נכשל; מנסה עדכון מאומת:", ytDlpErrorSummary(firstError));
         }
 
+        // YouTube changes frequently. Refresh the binary once and retry the search,
+        // rather than returning no result with an outdated yt-dlp installation.
         if (!videoId && !refreshed) {
           refreshed = true;
           try {
