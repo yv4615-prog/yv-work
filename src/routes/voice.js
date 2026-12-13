@@ -945,7 +945,7 @@ function createVoiceHandler(deps) {
           return sendYemotTtsResponse(res, "איזה שיר תרצה לשמוע? אמור את שם השיר או האמן", targetReturnFolder);
         }
   
-        console.log(\`🎵 [SongIntent] בקשת שיר ישירה זוהתה (\${songIntent.recommendation ? "המלצה" : "שם/אמן"})\`);
+        console.log(`🎵 [SongIntent] בקשת שיר ישירה זוהתה (${songIntent.recommendation ? "המלצה" : "שם/אמן"})`);
         const played = await downloadAndUploadToYemot(songTarget, token, callerAudioId, audioTargetFolder);
         if (played) {
           const songRecord = await supabase.getSongByFileName(played, audioTargetFolder);
@@ -955,7 +955,7 @@ function createVoiceHandler(deps) {
           } : { target: songTarget, title: songTarget, fileName: played, folder: audioTargetFolder, savedAt: Date.now() };
           conversationHistory.set(userPhone, userSession);
           await supabase.saveSession(userPhone, userSession).catch(() => {});
-          console.log(\`🏁 [Request Complete] שיר הושמע תוך \${Date.now() - reqStart}ms\`);
+          console.log(`🏁 [Request Complete] שיר הושמע תוך ${Date.now() - reqStart}ms`);
           return sendYemotSongResponse(res, audioTargetFolder, played, targetReturnFolder, songRecord?.title || songTarget);
         }
         return sendYemotTtsResponse(res, "לא הצלחתי להוריד את השיר מצטער, נסה שוב או אמור שם אחר", targetReturnFolder);
