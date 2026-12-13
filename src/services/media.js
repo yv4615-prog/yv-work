@@ -348,12 +348,9 @@ function createYoutubeService({ axios, supabase, workDir, rootDir, convertToYemo
   
   function runYtDlp(args, timeoutMs = 90000) {
     return new Promise((resolve, reject) => {
-      const child = spawn(resolveYtDlp(), [...args, "--verbose"], { stdio: ["ignore", "pipe", "pipe"] });
+      const child = spawn(resolveYtDlp(), args, { stdio: ["ignore", "pipe", "pipe"] });
       let stderr = "";
-      child.stderr.on("data", (d) => {
-        // Keep a bounded tail only; verbose output can be large.
-        stderr = (stderr + d.toString()).slice(-24000);
-      });
+      child.stderr.on("data", (d) => { stderr += d.toString(); });
       const timer = setTimeout(() => {
         child.kill("SIGKILL");
         reject(new Error("yt-dlp timeout"));
@@ -365,18 +362,7 @@ function createYoutubeService({ axios, supabase, workDir, rootDir, convertToYemo
       child.on("close", (code) => {
         clearTimeout(timer);
         if (code === 0) resolve();
-        else {
-          // Keep only extractor/runtime diagnostics. Never log cookie, auth, proxy,
-          // request-header, URL-query, or other potentially sensitive debug lines.
-          const diagnostics = stderr.split(/\r?\n/)
-            .filter((line) => /(?:WARNING|ERROR): \[(?:youtube|jsc|js|pot)\]/i.test(line))
-            .filter((line) => !/(?:cookie|authorization|proxy|header|token|https?:\/\/)/i.test(line))
-            .map((line) => line.replace(/\s+/g, " ").slice(0, 500))
-            .slice(-8)
-            .join(" | ");
-          const tail = diagnostics || "no safe extractor diagnostic lines captured";
-          reject(new Error("yt-dlp exit " + code + ": " + tail));
-        }
+        else reject(new Error("yt-dlp exit " + code + ": " + stderr.trim().slice(-300)));
       });
     });
   }
@@ -853,32 +839,16 @@ function createYoutubeService({ axios, supabase, workDir, rootDir, convertToYemo
     }
   }
   
-  async function downloadAndUploadToYemot(targetInput, token, fileBaseName, targetFolder = process.env.TARGET_AUDIO_FOLDER || "1", quota = {}) {
+  async function downloadAndUploadToYemot(targetInput, token, fileBaseName, targetFolder = process.env.TARGET_AUDIO_FOLDER || "1") {
     const stepStart = Date.now();
     targetFolder = String(targetFolder || process.env.TARGET_AUDIO_FOLDER || "1").replace(/^\/+|\/+$/g, "") || "1";
-    const uniqueId = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-    const tempBase = path.join(WORK_DIR, `temp_song_${fileBaseName}_${uniqueId}`);
-    let tempWavPath = "";
+    const uniqueId = \`1797176494345_\${Math.random().toString(36).slice(2, 8)}\`;
+    const tempBase = path.join(WORK_DIR, \`temp_song_\${fileBaseName}_\${uniqueId}\`);
+    const tempWavPath = \`\${tempBase}_out.wav\`;
     let remoteFileName = "";
     let sharedCacheKey = null;
     let resolveSongFlight = null;
     let songFlightPromise = null;
-    let quotaReservation = null;
-    let quotaCommitted = false;
-    let yemotUploadConfirmed = false;
-    let videoId = null;
-
-    const releaseCandidate = async () => {
-      if (quotaReservation && !quotaCommitted && !yemotUploadConfirmed && typeof quota.onUploadFailure === "function") {
-        await Promise.resolve(quota.onUploadFailure(quotaReservation)).catch(() => {});
-      }
-      quotaReservation = null;
-      if (resolveSongFlight) resolveSongFlight(false);
-      if (sharedCacheKey && songUploadInFlight.get(sharedCacheKey) === songFlightPromise) songUploadInFlight.delete(sharedCacheKey);
-      sharedCacheKey = null;
-      resolveSongFlight = null;
-      songFlightPromise = null;
-    };
 
     try {
       const cachedSong = await supabase.getSongCache(targetInput, targetFolder);
@@ -887,79 +857,29 @@ function createYoutubeService({ axios, supabase, workDir, rootDir, convertToYemo
         if (exists === true) return cachedSong.yemot_file_name;
       }
 
-      const isUrl = /^https?:\/\//i.test(String(targetInput || ""));
-      const legacySong = !isUrl ? await supabase.getSongCache(targetInput, "1") : null;
-      const knownVideoId = getVideoIdFromUrl(targetInput) || legacySong?.youtube_video_id || null;
-      const videoIds = knownVideoId
-        ? [knownVideoId]
-        : (isUrl ? [] : await searchYoutubeVideoIds(targetInput));
-      if (!videoIds.length) throw new Error(`לא נמצאו סרטונים מתאימים עבור: ${String(targetInput || "").slice(0, 120)}`);
+      const legacySong = !/^https?:\/\//i.test(String(targetInput || ""))
+        ? await supabase.getSongCache(targetInput, "1") : null;
+      let videoId = getVideoIdFromUrl(targetInput) || legacySong?.youtube_video_id || null;
+      if (!videoId && !/^https?:\/\//i.test(String(targetInput || ""))) {
+        videoId = await searchYoutubeVideoId(targetInput);
+      }
+      if (!videoId) throw new Error(\`לא נמצא סרטון מתאים עבור: \${String(targetInput || "").slice(0, 120)}\`);
+      const videoUrl = \`https://www.youtube.com/watch?v=\${videoId}\`;
 
-      let downloadedPath = null;
-      let selectedWavPath = null;
-      const candidates = [...new Set(videoIds)].slice(0, 5);
-      const candidateDeadline = Date.now() + 180000;
-
-      for (let index = 0; index < candidates.length; index++) {
-        const remainingBudgetMs = candidateDeadline - Date.now();
-        if (remainingBudgetMs <= 1000) {
-          console.warn(`⏱️ [Song Candidate] הסתיים תקציב ההורדה הכולל אחרי ${index} מועמדים`);
-          break;
-        }
-        const candidateId = candidates[index];
-        const byVideo = await supabase.getSongByVideoId(candidateId, targetFolder);
-        if (byVideo && /^\d{3,}\.wav$/i.test(String(byVideo.yemot_file_name || ""))) {
-          const exists = await isYemotSongCached(token, targetFolder, byVideo.yemot_file_name);
-          if (exists === true) return byVideo.yemot_file_name;
-        }
-
-        sharedCacheKey = `${targetFolder}:${candidateId}`;
-        if (songUploadInFlight.has(sharedCacheKey)) {
-          await songUploadInFlight.get(sharedCacheKey);
-          const afterFlight = await supabase.getSongByVideoId(candidateId, targetFolder);
-          if (afterFlight && await isYemotSongCached(token, targetFolder, afterFlight.yemot_file_name) === true) return afterFlight.yemot_file_name;
-        }
-
-        songFlightPromise = new Promise((resolve) => { resolveSongFlight = resolve; });
-        songUploadInFlight.set(sharedCacheKey, songFlightPromise);
-
-        if (typeof quota.beforeUpload === "function") {
-          quotaReservation = await quota.beforeUpload();
-          if (!quotaReservation) {
-            await releaseCandidate();
-            return false;
-          }
-        }
-
-        const attemptBase = `${tempBase}.${index + 1}`;
-        const attemptWavPath = `${attemptBase}_out.wav`;
-        try {
-          console.log(`📥 [Song Candidate] ניסיון ${index + 1}/${candidates.length} | videoId=${candidateId}`);
-          downloadedPath = await downloadAudioWithYtDlp(`https://www.youtube.com/watch?v=${candidateId}`, attemptBase, candidateId, remainingBudgetMs);
-          await convertToYemotWav(downloadedPath, attemptWavPath);
-          const wavSize = fs.statSync(attemptWavPath).size;
-          if (wavSize < 44) throw new Error("Converted WAV is empty or invalid");
-          videoId = candidateId;
-          selectedWavPath = attemptWavPath;
-          tempWavPath = attemptWavPath;
-          console.log(`✅ [Song Candidate] מועמד ${index + 1} עבר הורדה והמרה | wav_bytes=${wavSize}`);
-          break;
-        } catch (candidateError) {
-          console.warn(`⚠️ [Song Candidate] מועמד ${index + 1}/${candidates.length} נכשל | videoId=${candidateId} | ${ytDlpErrorSummary(candidateError)}`);
-          await releaseCandidate();
-          try {
-            for (const name of fs.readdirSync(WORK_DIR)) {
-              if (name.startsWith(path.basename(attemptBase) + ".")) fs.unlinkSync(path.join(WORK_DIR, name));
-            }
-            if (fs.existsSync(attemptWavPath)) fs.unlinkSync(attemptWavPath);
-          } catch (_) {}
-          downloadedPath = null;
-          selectedWavPath = null;
-          continue;
-        }
+      const byVideo = await supabase.getSongByVideoId(videoId, targetFolder);
+      if (byVideo && /^\d{3,}\.wav$/i.test(String(byVideo.yemot_file_name || ""))) {
+        const exists = await isYemotSongCached(token, targetFolder, byVideo.yemot_file_name);
+        if (exists === true) return byVideo.yemot_file_name;
       }
 
-      if (!videoId || !selectedWavPath) throw new Error(`כל ${candidates.length} מועמדי YouTube נכשלו בהורדה או בהמרה`);
+      sharedCacheKey = \`\${targetFolder}:\${videoId}\`;
+      if (songUploadInFlight.has(sharedCacheKey)) {
+        await songUploadInFlight.get(sharedCacheKey);
+        const afterFlight = await supabase.getSongByVideoId(videoId, targetFolder);
+        if (afterFlight && await isYemotSongCached(token, targetFolder, afterFlight.yemot_file_name) === true) return afterFlight.yemot_file_name;
+      }
+      songFlightPromise = new Promise((resolve) => { resolveSongFlight = resolve; });
+      songUploadInFlight.set(sharedCacheKey, songFlightPromise);
 
       const existingNames = await getYemotFolderFileNames(token, targetFolder);
       let maxNumber = -1;
@@ -968,29 +888,26 @@ function createYoutubeService({ axios, supabase, workDir, rootDir, convertToYemo
         if (match) maxNumber = Math.max(maxNumber, Number(match[1]));
       }
       const number = await supabase.reserveSongFileNumber(targetFolder, maxNumber + 1);
-      remoteFileName = `${String(number).padStart(3, "0")}.wav`;
+      remoteFileName = \`\${String(number).padStart(3, "0")}.wav\`;
 
-      console.log(`🎵 [Song] מעלה ${videoId} לתיקייה ${targetFolder} בשם ${remoteFileName}`);
+      console.log(\`🎵 [Song] מוריד \${videoId} ושומר בתיקייה \${targetFolder} בשם \${remoteFileName}\`);
+      const downloadedPath = await downloadAudioWithYtDlp(videoUrl, tempBase, videoId);
+      await convertToYemotWav(downloadedPath, tempWavPath);
+      const wavSize = fs.statSync(tempWavPath).size;
+      if (wavSize < 44) throw new Error("המרת השיר ל-WAV נכשלה או יצרה קובץ ריק");
+
       const form = new FormData();
       form.append("file", fs.createReadStream(tempWavPath), { filename: remoteFileName, contentType: "audio/wav" });
-      const uploadUrl = `https://www.call2all.co.il/ym/api/UploadFile?${new URLSearchParams({
-        token: String(token), path: `ivr2:/${targetFolder}/${remoteFileName}`
-      }).toString()}`;
+      const uploadUrl = \`https://www.call2all.co.il/ym/api/UploadFile?\${new URLSearchParams({
+        token: String(token), path: \`ivr2:/\${targetFolder}/\${remoteFileName}\`
+      }).toString()}\`;
       const uploadRes = await axios.post(uploadUrl, form, {
         headers: form.getHeaders(), timeout: 45000, maxBodyLength: Infinity, maxContentLength: Infinity
       });
       if (uploadRes.data?.messageCode && String(uploadRes.data.messageCode) !== "0") {
-        throw new Error(`Yemot upload error ${uploadRes.data.messageCode}: ${uploadRes.data.message || "unknown error"}`);
+        throw new Error(\`Yemot upload error \${uploadRes.data.messageCode}: \${uploadRes.data.message || "unknown error"}\`);
       }
       if (!uploadRes.data || (!uploadRes.data.path && !uploadRes.data.size)) throw new Error("ימות המשיח לא אישרה שהקובץ הועלה");
-      yemotUploadConfirmed = true;
-
-      if (quotaReservation && typeof quota.onUploadSuccess === "function") {
-        quotaCommitted = await quota.onUploadSuccess(quotaReservation, {
-          title: targetInput, fileName: remoteFileName, videoId, folder: targetFolder
-        });
-        if (!quotaCommitted) throw new Error("השיר הועלה לימות אך לא ניתן היה לשמור את מועד מימוש המכסה");
-      }
 
       const saved = await supabase.saveSongCache({
         title: targetInput, youtubeVideoId: videoId, yemotFileName: remoteFileName, yemotFolder: targetFolder
@@ -998,14 +915,11 @@ function createYoutubeService({ axios, supabase, workDir, rootDir, convertToYemo
       if (!saved) throw new Error("השיר הועלה לימות אך לא נשמר ב-Supabase");
       if (resolveSongFlight) resolveSongFlight(true);
       yemotSongFolderCache.delete(targetFolder);
-      console.log(`✅ [Song] נשמר בתיקייה ${targetFolder}: ${remoteFileName} | YouTube=${videoId} | ${Date.now() - stepStart}ms`);
+      console.log(\`✅ [Song] נשמר בתיקייה \${targetFolder}: \${remoteFileName} | YouTube=\${videoId} | \${Date.now() - stepStart}ms\`);
       return remoteFileName;
     } catch (err) {
-      if (quotaReservation && !quotaCommitted && !yemotUploadConfirmed && typeof quota.onUploadFailure === "function") {
-        await Promise.resolve(quota.onUploadFailure(quotaReservation)).catch(() => {});
-      }
       if (resolveSongFlight) resolveSongFlight(false);
-      console.error(`❌ [Song Fail] נכשל אחרי ${Date.now() - stepStart}ms:`, safeErrorMeta(err));
+      console.error(\`❌ [Song Fail] נכשל אחרי \${Date.now() - stepStart}ms:\`, safeErrorMeta(err));
       return false;
     } finally {
       if (sharedCacheKey && songUploadInFlight.get(sharedCacheKey) === songFlightPromise) songUploadInFlight.delete(sharedCacheKey);
@@ -1013,13 +927,12 @@ function createYoutubeService({ axios, supabase, workDir, rootDir, convertToYemo
         for (const name of fs.readdirSync(WORK_DIR)) {
           if (name.startsWith(path.basename(tempBase) + ".")) fs.unlinkSync(path.join(WORK_DIR, name));
         }
-        if (tempWavPath && fs.existsSync(tempWavPath)) fs.unlinkSync(tempWavPath);
+        if (fs.existsSync(tempWavPath)) fs.unlinkSync(tempWavPath);
       } catch (cleanupError) {
         console.warn("⚠️ [Song Cleanup] כשל בניקוי קבצים זמניים:", safeErrorMeta(cleanupError));
       }
     }
   }
-
   async function addSongFavorite(token, phone, song) {
     if (!token || !phone || !song?.youtube_video_id || !/^\d{3,}\.wav$/i.test(String(song.yemot_file_name || ""))) {
       return { ok: false, reason: "invalid_song" };
