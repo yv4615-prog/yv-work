@@ -375,7 +375,7 @@ function createYoutubeService({ axios, supabase, workDir, rootDir, convertToYemo
             .slice(-8)
             .join(" | ");
           const tail = diagnostics || "no safe extractor diagnostic lines captured";
-          reject(new Error(\`yt-dlp exit \${code}: \${tail}\`));
+          reject(new Error("yt-dlp exit " + code + ": " + tail));
         }
       });
     });
