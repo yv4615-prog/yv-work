@@ -6,7 +6,7 @@ const normalizeText = (text) => {
   if (!text) return "";
   return text
     .replace(/[\u0591-\u05C7]/g, "")
-    .replace(/[,.?!:;'"״׳`_\-*~#–—&?=<>/()\\[\]{}]/g, " ")
+    .replace(/[,.?!:;'"״׳`_\-*~#–—&?=<>/()\\[\\]{}]/g, " ")
     .replace(/ם/g, "מ")
     .replace(/ן/g, "נ")
     .replace(/ץ/g, "צ")
@@ -77,6 +77,14 @@ module.exports = {
   deepDetailsTriggers: [
     "תתעמק", "תתעמקי", "תרחיב", "תרחיבי", "בהרחבה",
     "תפרט", "תפרטי", "עוד מידע", "פירוט", "מידע מפורט"
+  ].map(normalizeText),
+
+  switchToEnglishTriggers: [
+    "עבור לאנגלית", "דבר אנגלית", "אנגלית", "switch to english", "english please", "speak english"
+  ].map(normalizeText),
+
+  switchToHebrewTriggers: [
+    "עבור לעברית", "דבר עברית", "עברית", "switch to hebrew", "hebrew please", "speak hebrew"
   ].map(normalizeText),
 
   blockedKeywords: [
