@@ -2,7 +2,7 @@
 
 const TIME_ZONE = "Asia/Jerusalem";
 const WEEKDAYS = {
-  "ראשונ": 0, "שני": 1, "שלישי": 2, "רביעי": 3,
+  "ראשון": 0, "שני": 1, "שלישי": 2, "רביעי": 3,
   "חמישי": 4, "שישי": 5, "שבת": 6
 };
 const NUMBER_WORDS = {
@@ -32,15 +32,6 @@ function addCalendarDays(parts, days) {
   const d = new Date(Date.UTC(parts.year, parts.month - 1, parts.day + days));
   return { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate() };
 }
-function addCalendarMonths(parts, months) {
-  const first = new Date(Date.UTC(parts.year, parts.month - 1 + months, 1));
-  const lastDay = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
-  return {
-    year: first.getUTCFullYear(),
-    month: first.getUTCMonth() + 1,
-    day: Math.min(parts.day, lastDay)
-  };
-}
 function localIsraelToUtc({ year, month, day, hour = 9, minute = 0 }) {
   const target = Date.UTC(year, month - 1, day, hour, minute);
   let guess = target;
@@ -68,22 +59,23 @@ function parseHebrewDateTime(input, now = new Date()) {
   else if (/(?:^|\s)היום(?:\s|$)/.test(text)) { date = { year: today.year, month: today.month, day: today.day }; dateMatched = true; }
 
   const relativeWeeks = text.match(/בעוד\s+(שבוע|שבועיימ)(?:\s|$)/);
-  const relativeMonth = text.match(/(?:^|\s)בעוד\s+(חודש|חודשיימ)(?:\s|$)/);
-  const relative = text.match(/בעוד\s+(מספר|\d+|אחד|אחת|שני|שתיימ|שלוש|ארבע|חמש|שש|שבע|שמונה|תשע|עשר)\s*(ימימ|יומ|שבועות?|חודש(?:ימ)?)/);
-  if (!date && relativeWeeks) {
-    date = addCalendarDays(today, relativeWeeks[1] === "שבועיימ" ? 14 : 7);
-    dateMatched = true;
-  } else if (!date && relativeMonth) {
-    date = addCalendarMonths(today, relativeMonth[1] === "חודשיימ" ? 2 : 1);
+  const relativeMonth = /(?:^|\s)בעוד חודש(?:\s|$)/.test(text);
+  const relative = text.match(/בעוד\s+(מספר|\d+|אחד|אחת|שני|שתיים|שלוש|ארבע|חמש|שש|שבע|שמונה|תשע|עשר)\s*(ימים?|יום|שבועות?|חודשים?)/);
+  if (!date && relativeWeeks) { date = addCalendarDays(today, relativeWeeks[1] === "שבועיימ" ? 14 : 7); dateMatched = true; }
+  else if (!date && relativeMonth) {
+    const d = new Date(Date.UTC(today.year, today.month, today.day));
+    date = { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate() };
     dateMatched = true;
   }
   if (!date && relative) {
-    const words = { "מספר": 1, "אחד": 1, "אחת": 1, "שני": 2, "שתיימ": 2, "שלוש": 3, "ארבע": 4, "חמש": 5, "שש": 6, "שבע": 7, "שמונה": 8, "תשע": 9, "עשר": 10, "שבוע": 1, "שבועיימ": 2 };
+    const words = { "מספר": 1, "אחד": 1, "אחת": 1, "שני": 2, "שתיים": 2, "שלוש": 3, "ארבע": 4, "חמש": 5, "שש": 6, "שבע": 7, "שמונה": 8, "תשע": 9, "עשר": 10, "שבוע": 1, "שבועיים": 2 };
     const amount = Number(relative[1]) || words[relative[1]] || 1;
     const unit = relative[2];
     if (/שבוע/.test(unit)) date = addCalendarDays(today, amount * 7);
-    else if (/חודש/.test(unit)) date = addCalendarMonths(today, amount);
-    else date = addCalendarDays(today, amount);
+    else if (/חודש/.test(unit)) {
+      const d = new Date(Date.UTC(today.year, today.month - 1 + amount, today.day));
+      date = { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate() };
+    } else date = addCalendarDays(today, amount);
     dateMatched = true;
   }
 
@@ -93,18 +85,14 @@ function parseHebrewDateTime(input, now = new Date()) {
       let year = numeric[3] ? Number(numeric[3]) : today.year;
       if (year < 100) year += 2000;
       date = { year, month: Number(numeric[2]), day: Number(numeric[1]) };
-      const candidateDate = new Date(Date.UTC(year, date.month - 1, date.day));
-      const isRealDate = date.month >= 1 && date.month <= 12 && date.day >= 1 && date.day <= 31 &&
-        candidateDate.getUTCFullYear() === year && candidateDate.getUTCMonth() + 1 === date.month &&
-        candidateDate.getUTCDate() === date.day;
-      if (!isRealDate) date = null;
-      else if (!numeric[3] && candidateDate.getTime() < Date.UTC(today.year, today.month - 1, today.day)) date.year++;
+      if (date.month < 1 || date.month > 12 || date.day < 1 || date.day > 31) date = null;
+      else if (!numeric[3] && Date.UTC(year, date.month - 1, date.day) < Date.UTC(today.year, today.month - 1, today.day)) date.year++;
       dateMatched = Boolean(date);
     }
   }
 
   if (!date) {
-    const weekdayMatch = text.match(/(?:ביום\s+)?(ראשונ|שני|שלישי|רביעי|חמישי|שישי|שבת)/);
+    const weekdayMatch = text.match(/(?:ביום\s+)?(ראשון|שני|שלישי|רביעי|חמישי|שישי|שבת)/);
     if (weekdayMatch) {
       const target = WEEKDAYS[weekdayMatch[1]];
       let days = (target - today.weekday + 7) % 7;
