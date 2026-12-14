@@ -1,11 +1,19 @@
 "use strict";
 
 function inspectAudioBuffer(buffer) {
-  if (!Buffer.isBuffer(buffer) || buffer.length < 12) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 4) {
     return { container: "unknown", contentType: "audio/wav" };
   }
 
   const signature = buffer.toString("ascii", 0, 4);
+  if (signature === "fLaC") return { container: "flac", contentType: "audio/flac" };
+  if (signature === "OggS") return { container: "ogg", contentType: "audio/ogg" };
+  if (signature === "ID3" || (buffer[0] === 0xff && (buffer[1] & 0xe0) === 0xe0)) {
+    return { container: "mp3", contentType: "audio/mpeg" };
+  }
+  if (signature === "\u001aE\u00df\u00a3") return { container: "webm", contentType: "audio/webm" };
+
+  if (buffer.length < 12) return { container: "unknown", contentType: "audio/wav" };
   if (signature === "RIFF" && buffer.toString("ascii", 8, 12) === "WAVE") {
     let offset = 12;
     let format = null;
@@ -35,12 +43,6 @@ function inspectAudioBuffer(buffer) {
     };
   }
 
-  if (signature === "fLaC") return { container: "flac", contentType: "audio/flac" };
-  if (signature === "OggS") return { container: "ogg", contentType: "audio/ogg" };
-  if (signature === "ID3" || (buffer[0] === 0xff && (buffer[1] & 0xe0) === 0xe0)) {
-    return { container: "mp3", contentType: "audio/mpeg" };
-  }
-  if (buffer.toString("ascii", 0, 4) === "\u001aE\u00df\u00a3") return { container: "webm", contentType: "audio/webm" };
   return { container: "unknown", contentType: "audio/wav" };
 }
 
