@@ -265,7 +265,7 @@ function createAssistantTools(deps) {
   // מילות מפתח שמעדיפים ש-Deepgram ישמע נכון כשמנהל מחובר
   const ADMIN_KEYTERMS = [
     "סטטיסטיקה", "שיחות אחרונות", "שגיאות אחרונות", "סטטוס שירותים", "חסום מספר",
-    "שחרר מספר", "מחק זיכרון", "מצב תחזוקה", "הודעה לכולם", "הפעל שירים", "כבה שירים",
+    "שחרר מספר", "מחק זיכרון", "מצב תחזוקה", "הודעה לכולם",
     "צא ממצב מנהל", "עזרה"
   ];
   
@@ -482,7 +482,7 @@ function createAssistantTools(deps) {
   
   // Consent classification is isolated and unit-tested in utils/consent-answer.js.
   
-  const ADMIN_HELP_TEXT = "הפקודות: סטטיסטיקה, שיחות אחרונות ואחריהן ארבע ספרות, שגיאות אחרונות, סטטוס שירותים, חסום מספר, שחרר מספר, מחק זיכרון, כבה או הפעל שירים, כבה או הפעל חיפוש, מצב תחזוקה, בטל מצב תחזוקה, הודעה לכולם, בטל הודעה, החלף למודל מהיר, החלף למודל חכם, החלף למודל אוטומטי, צא ממצב מנהל. אחרי חסום או שחרר אפשר לומר את המספר בשורה נפרדת";
+  const ADMIN_HELP_TEXT = "הפקודות: סטטיסטיקה, שיחות אחרונות ואחריהן ארבע ספרות, שגיאות אחרונות, סטטוס שירותים, חסום מספר, שחרר מספר, מחק זיכרון, כבה או הפעל חיפוש, מצב תחזוקה, בטל מצב תחזוקה, הודעה לכולם, בטל הודעה, החלף למודל מהיר, החלף למודל חכם, החלף למודל אוטומטי, צא ממצב מנהל. אחרי חסום או שחרר אפשר לומר את המספר בשורה נפרדת";
   
   async function checkServices(keys) {
     const check = async (name, fn) => {
@@ -645,8 +645,6 @@ function createAssistantTools(deps) {
     if (has("בטל מצב תחזוקה")) return settingReply(await safeSetSetting("maintenance", false), "מצב תחזוקה בוטל");
     if (has("מצב תחזוקה")) return settingReply(await safeSetSetting("maintenance", true), "מצב תחזוקה הופעל. המתקשרים יקבלו הודעה שהשירות בתחזוקה");
   
-    if (has("כבה שירים")) return settingReply(await safeSetSetting("songs_enabled", false), "השירים כובו");
-    if (has("הפעל שירים")) return settingReply(await safeSetSetting("songs_enabled", true), "השירים הופעלו");
     if (has("כבה חיפוש")) return settingReply(await safeSetSetting("search_enabled", false), "החיפוש כובה");
     if (has("הפעל חיפוש")) return settingReply(await safeSetSetting("search_enabled", true), "החיפוש הופעל");
   

@@ -30,15 +30,14 @@ Audited commit: `d272f150434d553779eeda1ba515dd55e7110d24`
 2. **Webhook secret can be supplied in the query string.** This preserves compatibility but puts the credential in a URL, where URLs may be retained by provider or proxy logs. Prefer the existing `x-webhook-secret` header when Yemot supports it; retain query authentication only as a documented compatibility mode until verified.
 3. **Sensitive conversation data is stored.** The Supabase schema stores caller phone numbers and question/answer text. Consent behavior and deletion/withdrawal flows must be verified end-to-end before changing retention or logging behavior.
 4. **Supabase failure logging is too broad in several functions.** Some paths log `err.response.data`; responses may contain user data or request details. Replace with sanitized status/code/component metadata.
-5. **yt-dlp is installed/updated at runtime and periodically.** This makes deployments less reproducible and introduces an external update operation during service lifetime. Pin a known version and make updates deliberate, with a controlled fallback strategy.
 
 ### Medium priority
 
-6. **Large, tightly coupled entry point.** `src/server.js` still owns HTTP routing, authentication, Yemot request handling, audio, downloads, search, AI-provider calls, session logic, and operational behavior.
-7. **No automated quality gate.** There is no lockfile, test script, lint script, CI workflow, or evidence of automated compatibility tests.
-8. **Health endpoint exposes configuration presence.** It does not return secret values, but it is public and reports which integrations are configured. Review whether this operational detail should remain public.
-9. **Rate limiting is per phone and in-memory.** It does not provide a shared global limit or protection against distributed abuse; proxy/IP behavior also needs explicit validation.
-10. **Telemetry is asynchronous and best-effort.** This is appropriate for avoiding webhook latency, but failure handling, event schemas, retention, and bounded storage need review.
+5. **Large, tightly coupled entry point.** `src/server.js` still owns HTTP routing, authentication, Yemot request handling, audio, downloads, search, AI-provider calls, session logic, and operational behavior.
+6. **No automated quality gate.** There is no lockfile, test script, lint script, CI workflow, or evidence of automated compatibility tests.
+7. **Health endpoint exposes configuration presence.** It does not return secret values, but it is public and reports which integrations are configured. Review whether this operational detail should remain public.
+8. **Rate limiting is per phone and in-memory.** It does not provide a shared global limit or protection against distributed abuse; proxy/IP behavior also needs explicit validation.
+9. **Telemetry is asynchronous and best-effort.** This is appropriate for avoiding webhook latency, but failure handling, event schemas, retention, and bounded storage need review.
 
 ### Existing safeguards to preserve
 
@@ -67,7 +66,7 @@ Audited commit: `d272f150434d553779eeda1ba515dd55e7110d24`
 3. **Safe modularization:** extract configuration, HTTP middleware/routes, Yemot adapter, audio pipeline, AI orchestration, and session orchestration behind existing interfaces. Move in small commits.
 4. **Concurrency and persistence:** add per-caller request serialization/idempotency and a shared persistence-backed limiter only after designing compatibility-safe Supabase operations.
 5. **AI provider layer:** normalize provider interfaces, explicit timeouts/token budgets, retry classification, model routing, and fallback rules. Keep current Gemini-first behavior as the baseline.
-6. **Operations:** pinned yt-dlp release management, bounded cache/queue behavior, sanitized telemetry, and deployment/runbook documentation.
+6. **Operations:** bounded queue behavior, sanitized telemetry, and deployment/runbook documentation.
 
 ## Verification gates
 

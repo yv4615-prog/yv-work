@@ -84,7 +84,7 @@ const GROUPS = [
  ["תקלה","בעיה","באג","שגיאה","נכשל","לא עובד","תיקון"],
  ["פריסה","render","deploy","העלאה","שרת","production"],
  ["זיכרון","היסטוריה","שיחה","דיברנו","הקשר","זוכר"],
- ["שיר","מוזיקה","הורדה","youtube","yt-dlp","פלייליסט"]
+
 ];
 function normalizeMemoryText(v) {
  return String(v||"").replace(/[\u0591-\u05C7]/g,"").replace(/ם/g,"מ").replace(/ן/g,"נ").replace(/ץ/g,"צ").replace(/ף/g,"פ").replace(/ך/g,"כ").toLowerCase().replace(/[^\u0590-\u05FFa-z0-9\s]/gi," ").replace(/\s+/g," ").trim();

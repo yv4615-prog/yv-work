@@ -32,17 +32,10 @@
 | `OPENROUTER_API_KEYS` | אופציונלי |
 | `SUPABASE_URL` | כתובת הפרויקט |
 | `SUPABASE_SERVICE_ROLE_KEY` | מפתח service role. בשרת בלבד |
-| `YOUTUBE_API_KEY` | לחיפוש שירים |
-| `YTDLP_COOKIES_FILE` | `/etc/secrets/cookies.txt` (אופציונלי; Secret File של cookies) |
-| `YTDLP_PROXY` | אופציונלי: כתובת Proxy ל-yt-dlp בלבד |
-| `YTDLP_VERSION` | אופציונלי: נעילת גרסת yt-dlp בפורמט `YYYY.MM.DD` |
-
-**Secret Files (רק אם משתמשים בעוגיות):** מוסיפים קובץ בשם `cookies.txt` ומגדירים `YTDLP_COOKIES_FILE=/etc/secrets/cookies.txt`. אין להכניס cookies ל-Git או למשתני לוג. אם לא הוגדר קובץ, yt-dlp עובד ללא cookies.
 
 ## 5. Render: פריסה
 Deploy ואז בודקים בלוג, לפי הסדר:
 - `🔐 [Secrets]` מציג את `cookies.txt` אם הוגדר
-- `⬇️ [yt-dlp] גרסה עדכנית הותקנה`
 - `🚀 Server running on port`
 
 ## 6. ימות המשיח — אימות Webhook
@@ -60,7 +53,6 @@ Deploy ואז בודקים בלוג, לפי הסדר:
 1. `https://<שם-השירות>.onrender.com/health` מחזיר `ok`.
 2. שיחה ראשונה: מופיעה שאלת ההסכמה. אומרים `כן`.
 3. שאלה רגילה, מזג אוויר (`מה מזג האוויר בחיפה`), ופקודת מנהל (`כנס למצב מנהל` ואז הסיסמה).
-4. שיר: `תשמיע לי את השיר ...` ובדיקת השורות `🔎 [YouTube]` ו-`📥 [Song]`.
 5. תרגול: `תתרגל איתי אנגלית`.
 
 ## לפני הפריסה
@@ -72,18 +64,6 @@ After deploying the updated code, run the complete `supabase_setup.sql` again in
 The server requires `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`. The legacy `SUPABASE_KEY` fallback is intentionally unsupported: publishable/anon keys must never be used for server-side access. If the service-role key is missing or a ban-list lookup fails, caller access is denied. Re-run `supabase_setup.sql` to revoke table and sequence access from `anon` and `authenticated`, while granting it to `service_role`.
 Structured memory is keyed only by the normalized caller phone number supplied by Yemot. After consent, the service stores explicit profile facts and response-style preferences, retrieves compact relevant facts, and stores a concise latest-topic summary for future greetings. No voice identity or speaker biometrics are used.\n\nPersonal tasks are stored in `user_tasks`, scoped to the caller phone number. Callers can say `תזכיר לי ...`, `מה המשימות שלי`, or `סיימתי את המשימה ...`; due tasks can be raised proactively in a later call, with repeat prompts throttled. The existing `language_progress` table continues to store English-learning level, mistakes, session count, and lesson index. The Action Mode currently executes only deterministic, allow-listed task operations; AI-generated text cannot directly execute arbitrary server actions.
 In administrator mode, say "דוח תפעולי" or "ניטור" for the previous 24 hours. `/health` checks the database and reports configuration presence without exposing secrets.
-
-## שדרוג הורדת שירים
-- yt-dlp משתמש תחילה בברירות המחדל העדכניות שלו; אין יותר ארבעה ניסיונות סדרתיים עם לקוחות Android/iOS/TV.
-- במקרה הצורך מתבצע ניסיון fallback יחיד עם `web_safari`.
-- תוצאות חיפוש נשמרות בזיכרון התהליך ל-15 דקות (עד 200 שאילתות).
-- קובצי אודיו מקוריים נשמרים במטמון זמני של Render עד שעתיים, עד 120MB בסך הכול. המטמון אינו מובטח להישמר אחרי פריסה או אתחול.
-- בקשות מקבילות לאותו סרטון משתפות את תהליך ההורדה וההעלאה כאשר ניתן.
-- לפני הורדה נבדקת תיקיית ימות המשיח; אם `song_<YouTube-ID>.wav` כבר קיים, הוא מושמע בלי הורדה או העלאה מחדש. אותו שם קובץ משותף בין מתקשרים.
-- חיפוש אמן שתומלל בעברית מנסה גם איות לטיני (למשל `זושה` ו-`Zusha`). המלצות אקראיות בוחרות מתוך כמה תוצאות ומנסות להימנע מחזרה על שירים אחרונים.
-- בלוגים מופיעים זמני חיפוש, הורדה, המרה, העלאה וזמן כולל תחת `[Song Timing]`.
-- פורמט ההעלאה לימות המשיח נשאר WAV, ערוץ מונו, 8kHz, PCM 16-bit.
-
 
 ## חיפוש אינטרנטי
 - מנוע ברירת המחדל הוא Tavily. מגדירים ב-Render את `TAVILY_API_KEY`; אין צורך בחבילת npm נוספת.

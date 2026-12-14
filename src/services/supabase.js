@@ -44,20 +44,6 @@ function normalizeForMatch(text) {
     .toLowerCase();
 }
 
-/**
- * Stable key for the private song library. Keep Hebrew final-letter and
- * punctuation normalization consistent for both reads and writes.
- */
-function normalizeSongLookupTitle(value) {
-  return String(value || "")
-    .normalize("NFKC")
-    .replace(/[\u0591-\u05C7]/g, "")
-    .replace(/ם/g, "מ").replace(/ן/g, "נ").replace(/ץ/g, "צ").replace(/ף/g, "פ").replace(/ך/g, "כ")
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
 
 async function logConversation(phone, question, answer, model, userName = null, userCity = null) {
   if (!ENABLED) {
@@ -306,7 +292,7 @@ async function loadSession(phone) {
     const response = await http.get("/bot_sessions", {
       params: {
         phone: `eq.${phone}`,
-        select: "history,language,persona,user_name,user_city,blocked_attempts,pending_task_flow,last_song,updated_at",
+        select: "history,language,persona,user_name,user_city,blocked_attempts,pending_task_flow,updated_at",
         limit: 1
       }
     });
@@ -321,7 +307,6 @@ async function loadSession(phone) {
       userCity: row.user_city ?? null,
       blockedAttempts: row.blocked_attempts || 0,
       pendingTaskFlow: row.pending_task_flow || null,
-      lastSong: row.last_song || null
     };
   } catch (err) {
     console.warn("⚠️ [Supabase loadSession]", safeErrorMeta(err));
@@ -344,7 +329,6 @@ async function saveSession(phone, session) {
         user_city: session.userCity ?? null,
         blocked_attempts: session.blockedAttempts || 0,
         pending_task_flow: session.pendingTaskFlow || null,
-        last_song: session.lastSong || null,
         updated_at: new Date().toISOString()
       },
       { headers: { Prefer: "resolution=merge-duplicates" }, params: { on_conflict: "phone" } }
@@ -456,229 +440,6 @@ async function cancelUserTask(phone, taskId) {
   } catch (err) { console.warn("⚠️ [Task cancel]", safeErrorMeta(err)); return false; }
 }
 
-const SONG_LOOKUP_STOP_WORDS = new Set(["של","את","על","עם","לי","לו","לה","לנו","שיר","השיר","שירים","מוזיקה","תשמיע","תשמיעי","תשמיעו","להשמיע","תנגן","תנגני","אני","רוצה","לשמוע","בבקשה","אפשר"]);
-function songLookupTokens(value) { return normalizeSongLookupTitle(value).split(" ").filter((token) => token.length >= 2 && !SONG_LOOKUP_STOP_WORDS.has(token)); }
-function songTokenDistance(a, b) {
-  const previous = Array.from({ length: b.length + 1 }, (_, i) => i);
-  for (let i = 1; i <= a.length; i++) {
-    let diagonal = previous[0]; previous[0] = i;
-    for (let j = 1; j <= b.length; j++) {
-      const above = previous[j];
-      previous[j] = Math.min(previous[j] + 1, previous[j - 1] + 1, diagonal + (a[i - 1] === b[j - 1] ? 0 : 1));
-      diagonal = above;
-    }
-  }
-  return previous[b.length];
-}
-function scoreSongLibraryMatch(requestedTitle, savedTitle) {
-  const requested = songLookupTokens(requestedTitle), saved = songLookupTokens(savedTitle);
-  if (requested.length < 2 || saved.length < 2) return 0;
-  const used = new Set(); let matched = 0;
-  for (const token of requested) {
-    let bestIndex = -1, bestDistance = Infinity;
-    for (let i = 0; i < saved.length; i++) {
-      if (used.has(i)) continue;
-      const candidate = saved[i];
-      const distance = token === candidate ? 0 : (Math.min(token.length, candidate.length) >= 4 ? songTokenDistance(token, candidate) : Infinity);
-      const allowedDistance = Math.max(token.length, candidate.length) >= 8 ? 2 : 1;
-      if (distance <= allowedDistance && distance < bestDistance) { bestDistance = distance; bestIndex = i; }
-    }
-    if (bestIndex >= 0) { used.add(bestIndex); matched++; }
-  }
-  return matched / Math.max(requested.length, saved.length);
-}
-
-async function getSongCache(title, yemotFolder = "1") {
-  const normalizedTitle = normalizeSongLookupTitle(title);
-  if (!ENABLED || normalizedTitle.length < 2 || /^https?:\/\//i.test(String(title || ""))) return null;
-  try {
-    const response = await http.get("/song_library", { params: {
-      yemot_folder: `eq.${String(yemotFolder)}`,
-      select: "id,title,normalized_title,youtube_video_id,yemot_file_name,yemot_folder",
-      order: "updated_at.desc", limit: 500
-    }, timeout: 5000 });
-    const rows = Array.isArray(response.data) ? response.data : [];
-    if (!rows.length) return null;
-
-    const ids = rows.map((row) => row.id).filter((id) => id !== null && id !== undefined);
-    let aliases = [];
-    if (ids.length) {
-      try {
-        const aliasResponse = await http.get("/song_library_aliases", { params: {
-          song_id: `in.(${ids.join(",")})`,
-          select: "song_id,alias,normalized_alias", limit: 2000
-        }, timeout: 4000 });
-        aliases = Array.isArray(aliasResponse.data) ? aliasResponse.data : [];
-      } catch (aliasError) {
-        console.warn("⚠️ [Song Library] קריאת שמות חלופיים נכשלה:", safeErrorMeta(aliasError));
-      }
-    }
-
-    const aliasesBySong = new Map();
-    for (const alias of aliases) {
-      const key = String(alias.song_id);
-      if (!aliasesBySong.has(key)) aliasesBySong.set(key, []);
-      aliasesBySong.get(key).push(alias);
-    }
-
-    const exact = rows.find((row) => normalizeSongLookupTitle(row.normalized_title || row.title) === normalizedTitle);
-    if (exact) {
-      console.log(`⚡ [Song Library] התאמה מדויקת: ${exact.title}`);
-      return exact;
-    }
-    for (const alias of aliases) {
-      if (normalizeSongLookupTitle(alias.normalized_alias || alias.alias) === normalizedTitle) {
-        const match = rows.find((row) => String(row.id) === String(alias.song_id));
-        if (match) {
-          console.log(`⚡ [Song Library] התאמה לשם חלופי: "${alias.alias}" → "${match.title}"`);
-          return match;
-        }
-      }
-    }
-
-    const rankedBySong = new Map();
-    for (const row of rows) {
-      const candidates = [row.title, ...(aliasesBySong.get(String(row.id)) || []).map((alias) => alias.alias)];
-      const score = Math.max(...candidates.map((candidate) => scoreSongLibraryMatch(title, candidate)), 0);
-      if (score >= 0.72) rankedBySong.set(String(row.id), { row, score });
-    }
-    const ranked = [...rankedBySong.values()].sort((a, b) => b.score - a.score);
-    if (!ranked.length) return null;
-    const best = ranked[0], second = ranked[1];
-    if (second && best.score - second.score < 0.08) {
-      console.warn(`⚠️ [Song Library] כמה התאמות דומות; לא נבחר שיר אוטומטית (score=${best.score.toFixed(2)})`);
-      return null;
-    }
-    console.log(`🎯 [Song Library] התאמה גמישה: "${String(title).slice(0, 80)}" → "${best.row.title}" (score=${best.score.toFixed(2)})`);
-    return best.row;
-  } catch (err) {
-    console.warn("⚠️ [Song Library] קריאת המאגר נכשלה; ממשיך במסלול הורדה רגיל:", safeErrorMeta(err));
-    return null;
-  }
-}
-
-function cleanSongDisplayTitle(value) {
-  return String(value || "")
-    .replace(/^\s*(?:(?:בבקשה\s+)?(?:את\s+)?השיר|תשמיע(?:י|ו)?(?:\s+לי)?|תנגן(?:י|ו)?(?:\s+לי)?|אני\s+רוצה\s+לשמוע)\s+/i, "")
-    .replace(/\s+/g, " ").trim().slice(0, 240);
-}
-
-async function saveSongCache({ title, youtubeVideoId, yemotFileName, yemotFolder = "1" } = {}) {
-  const cleanTitle = cleanSongDisplayTitle(title);
-  const normalizedTitle = normalizeSongLookupTitle(cleanTitle);
-  const cleanFileName = String(yemotFileName || "");
-  const videoId = String(youtubeVideoId || "");
-  const folder = String(yemotFolder);
-  if (!ENABLED || normalizedTitle.length < 2 || !/^[A-Za-z0-9_-]+\.wav$/i.test(cleanFileName) || !/^[0-9A-Za-z_-]{11}$/.test(videoId)) return false;
-  try {
-    // One canonical row per actual YouTube video and Yemot folder. Refresh the file mapping
-    // when a previously uploaded Yemot file has disappeared and was re-created.
-    await http.post("/song_library", {
-      title: cleanTitle, normalized_title: normalizedTitle,
-      youtube_video_id: videoId, yemot_file_name: cleanFileName,
-      yemot_folder: folder, updated_at: new Date().toISOString()
-    }, {
-      params: { on_conflict: "yemot_folder,youtube_video_id" },
-      headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, timeout: 5000
-    });
-
-    const canonicalResponse = await http.get("/song_library", { params: {
-      yemot_folder: `eq.${folder}`, youtube_video_id: `eq.${videoId}`,
-      select: "id,title,normalized_title", limit: 1
-    }, timeout: 4000 });
-    const canonical = canonicalResponse.data?.[0];
-    if (!canonical?.id) throw new Error("Canonical song row was not returned");
-
-    // Keep the caller's original wording as an alias, including transcription variants.
-    const originalTitle = String(title || "").trim().slice(0, 240);
-    const aliasTitle = cleanSongDisplayTitle(originalTitle);
-    const aliasNormalized = normalizeSongLookupTitle(aliasTitle);
-    if (aliasNormalized && aliasNormalized !== normalizeSongLookupTitle(canonical.normalized_title || canonical.title)) {
-      await http.post("/song_library_aliases", {
-        song_id: canonical.id, alias: aliasTitle, normalized_alias: aliasNormalized
-      }, {
-        params: { on_conflict: "song_id,normalized_alias" },
-        headers: { Prefer: "resolution=ignore-duplicates,return=minimal" }, timeout: 5000
-      });
-    }
-    return true;
-  } catch (err) {
-    console.warn("⚠️ [Song Library] שמירת השיר/השם החלופי נכשלה:", safeErrorMeta(err));
-    return false;
-  }
-}
-
-
-async function reserveSongFileNumber(folder = "1", minNext = 0) {
-  if (!ENABLED) throw new Error("Supabase is not configured");
-  const response = await http.post("/rpc/reserve_song_file_number", {
-    p_folder: String(folder), p_min_next: Math.max(0, Number(minNext) || 0)
-  }, { timeout: 5000 });
-  const value = Number(response.data);
-  if (!Number.isSafeInteger(value) || value < 0) throw new Error("Invalid reserved song number");
-  return value;
-}
-
-async function getSongByVideoId(videoId, folder = "1") {
-  if (!ENABLED || !videoId) return null;
-  try {
-    const response = await http.get("/song_library", { params: {
-      youtube_video_id: `eq.${String(videoId)}`, yemot_folder: `eq.${String(folder)}`,
-      select: "id,title,normalized_title,youtube_video_id,yemot_file_name,yemot_folder", limit: 1
-    }, timeout: 4000 });
-    return response.data?.[0] || null;
-  } catch (err) { console.warn("⚠️ [Song Library] חיפוש לפי מזהה נכשל:", safeErrorMeta(err)); return null; }
-}
-
-async function getSongByFileName(fileName, folder = "1") {
-  if (!ENABLED || !fileName) return null;
-  try {
-    const response = await http.get("/song_library", { params: {
-      yemot_file_name: `eq.${String(fileName)}`, yemot_folder: `eq.${String(folder)}`,
-      select: "id,title,normalized_title,youtube_video_id,yemot_file_name,yemot_folder", limit: 1
-    }, timeout: 4000 });
-    return response.data?.[0] || null;
-  } catch (err) { console.warn("⚠️ [Song Library] חיפוש לפי קובץ נכשל:", safeErrorMeta(err)); return null; }
-}
-
-async function getSongFavorite(phone, videoId) {
-  if (!ENABLED || !phone || !videoId) return null;
-  try {
-    const response = await http.get("/song_favorites", { params: {
-      phone: `eq.${String(phone)}`, youtube_video_id: `eq.${String(videoId)}`,
-      select: "phone,youtube_video_id,title,file_name,yemot_folder,source_file_name,created_at", limit: 1
-    }, timeout: 4000 });
-    return response.data?.[0] || null;
-  } catch (err) { console.warn("⚠️ [Favorites] בדיקת מועדף נכשלה:", safeErrorMeta(err)); return null; }
-}
-
-async function addSongFavorite(phone, song, favoriteFileName) {
-  if (!ENABLED || !phone || !song?.youtube_video_id || !song?.yemot_file_name ||
-      !/^\d{3,}\.wav$/i.test(String(favoriteFileName || ""))) return false;
-  try {
-    await http.post("/song_favorites", {
-      phone: String(phone), youtube_video_id: String(song.youtube_video_id),
-      title: String(song.title || "שיר ללא שם"), file_name: String(favoriteFileName),
-      yemot_folder: "3", source_file_name: String(song.yemot_file_name)
-    }, {
-      params: { on_conflict: "phone,youtube_video_id" },
-      headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, timeout: 5000
-    });
-    return true;
-  } catch (err) { console.warn("⚠️ [Favorites] הוספת מועדף נכשלה:", safeErrorMeta(err)); return false; }
-}
-
-async function getSongFavorites(phone, limit = 50) {
-  if (!ENABLED || !phone) return [];
-  try {
-    const response = await http.get("/song_favorites", { params: {
-      phone: `eq.${String(phone)}`, select: "title,file_name,yemot_folder,youtube_video_id,created_at",
-      order: "created_at.asc,id.asc", limit: Math.min(Math.max(Number(limit) || 50, 1), 100)
-    }, timeout: 5000 });
-    return Array.isArray(response.data) ? response.data : [];
-  } catch (err) { console.warn("⚠️ [Favorites] שליפת מועדפים נכשלה:", safeErrorMeta(err)); return []; }
-}
-
 // ---------- בדיקות תפעול ----------
 async function ping() {
   await http.get("/conversation_logs", { params: { select: "id", limit: 1 }, timeout: 5000 });
@@ -730,7 +491,6 @@ async function deleteUserData(phone) {
     http.delete("/language_progress", { params: { phone: `eq.${phone}` } }),
     http.delete("/memory_facts", { params: { phone: `eq.${phone}` } }),
     http.delete("/user_tasks", { params: { phone: `eq.${phone}` } }),
-    http.delete("/song_favorites", { params: { phone: `eq.${phone}` } })
   ]);
   return results.every(result => result.status === "fulfilled");
 }
@@ -1051,12 +811,4 @@ module.exports = {
   markTaskPrompted,
   updateUserTask,
   cancelUserTask,
-  getSongCache,
-  saveSongCache,
-  reserveSongFileNumber,
-  getSongByVideoId,
-  getSongByFileName,
-  addSongFavorite,
-  getSongFavorite,
-  getSongFavorites
 };

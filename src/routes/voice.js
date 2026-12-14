@@ -20,7 +20,7 @@ function createVoiceHandler(deps) {
   const {
     axios, path, config, prompts, supabase, normalizePhone, safeEqualSecret, safeErrorMeta,
     resolveConsentAction, parseConsentAnswer, createOpenAICompatibleClient,
-    detectSongIntent, isExplicitSongRequest, parseSongRequest, expandSemanticTokens,
+    expandSemanticTokens,
     resolveProjectReference, createProjectMemoryRecord, createExplicitProjectMemoryRecord, createProjectUpdateMemoryRecord, hasProjectUpdateSignal, mergeProjectMemoryRecord, isVagueProjectReference, buildMemoryContextBrief,
     classifyConversationTopic, shouldMentionPreviousTopic, shouldGenerateConversationTopicSummary,
     shouldUseSemanticRecall, parseInitiativeMarker, classifyInitiativeFeedback, buildInitiativeMarker,
@@ -31,11 +31,11 @@ function createVoiceHandler(deps) {
     buildCallerAudioId, isTopicRecallQuestion, extractAfterTrigger, extractTopicKeywords,
     checkRateLimit, normalizeText, classifyConversationControl, buildConversationGuidance,
     callGeminiSimple, actionExecutor, isAuthorized, callerRequestQueue,
-    audioService, youtubeService, contextService, assistantTools
+    audioService, contextService, assistantTools
   } = deps;
   const {
     sendYemotReadResponse, sendYemotTtsResponse, sendYemotFileResponse,
-    sendYemotSongResponse, generateAndUploadGoogleTts
+    generateAndUploadGoogleTts
   } = audioService;
   const {
     recentErrors, spokenToDigits, isAdminLocked, registerAdminFail, detectSearchIntent,
@@ -48,7 +48,6 @@ function createVoiceHandler(deps) {
     generateConversationTopicSummary, saveConversationSemanticMemory, searchSemanticMemories,
     searchWithTavily, formatSearchContext
   } = contextService;
-  const { searchYoutubeVideoId, downloadAndUploadToYemot } = youtubeService;
 
   async function downloadFirstRecording(token, rawPaths, trace = null) {
     const downloadStartedAt = Date.now();
@@ -194,7 +193,6 @@ function createVoiceHandler(deps) {
             checkedSupabaseToday: true,
             userName: savedSession.userName,
             userCity: savedSession.userCity,
-            lastSong: savedSession.lastSong || null,
             isAdminAuthenticated: false,
             awaitingAdminPassword: false
           }
@@ -208,7 +206,6 @@ function createVoiceHandler(deps) {
             checkedSupabaseToday: false,
             userName: null,
             userCity: null,
-            lastSong: null,
             isAdminAuthenticated: false,
             awaitingAdminPassword: false
           });    if (userSession.isAdminAuthenticated && (!userSession.adminExpiresAt || Date.now() >= userSession.adminExpiresAt)) {
@@ -899,68 +896,6 @@ function createVoiceHandler(deps) {
         return sendYemotTtsResponse(res, "אין לי כרגע מידע על פקקים בזמן אמת", targetReturnFolder);
       }
   
-      // פקודות ספריית השירים והמועדפים. המועדפים נשמרים לפי מספר הטלפון של המתקשר.
-      const wantsFavorites = /(?:השמע|תשמיע|תנגן|נגן).{0,35}(?:רשימת )?המועדפימ|(?:רשימת )?המועדפימ.{0,30}(?:השמע|תשמיע|תנגן|נגן)/.test(normalizedTranscription);
-      const wantsAddFavorite = /(?:הוספ|תוסיפ|שמור|תשמור).{0,35}(?:למועדפימ|במועדפימ)|(?:הוספ|תוסיפ).{0,20}מועדפימ/.test(normalizedTranscription);
-      if (wantsFavorites) {
-        const favorites = await supabase.getSongFavorites(userPhone, 50);
-        const valid = [];
-        for (const favorite of favorites) {
-          const favoriteFolder = String(favorite.yemot_folder || "3");
-          const exists = await youtubeService.isSongFileAvailable(token, favoriteFolder, favorite.file_name);
-          if (exists) valid.push({ ...favorite, yemot_folder: favoriteFolder });
-        }
-        if (!valid.length) return sendYemotTtsResponse(res, "עדיין אין לך שירים במועדפים", targetReturnFolder);
-        const playlist = valid.map((song) => `l-/${song.yemot_folder || "3"}.f-${song.file_name}`).join(".");
-        console.log(`🎧 [Favorites] משמיע רשימת מועדפים: ${valid.length} שירים`);
-        res.set("Content-Type", "text/plain; charset=utf-8");
-        return res.send(`id_list_message=${playlist}&go_to_folder=/${targetReturnFolder}`);
-      }
-      if (wantsAddFavorite) {
-        const last = userSession.lastSong;
-        if (!last?.fileName) return sendYemotTtsResponse(res, "עוד לא השמענו שיר שאפשר להוסיף למועדפים", targetReturnFolder);
-        const song = await supabase.getSongByFileName(last.fileName, last.folder || "1");
-        if (!song) return sendYemotTtsResponse(res, "לא מצאתי את השיר האחרון בספריית השירים", targetReturnFolder);
-        const result = await youtubeService.addSongFavorite(token, userPhone, song);
-        if (!result?.ok) return sendYemotTtsResponse(res, "לא הצלחתי להעתיק את השיר למועדפים, נסה שוב", targetReturnFolder);
-        if (result.already) return sendYemotTtsResponse(res, `${song.title} כבר נמצא במועדפים שלך`, targetReturnFolder);
-        return sendYemotTtsResponse(res, `${song.title} נוסף למועדפים ונשמר כקובץ מספר ${result.fileName.replace(/\\.wav$/i, "")}`, targetReturnFolder);
-      }
-
-      // בקשת שיר מזוהה ישירות מהתמלול, כולל תיקון אותיות סופיות והמלצות.
-      const songIntent = detectSongIntent(normalizedTranscription);
-      if (songIntent) {
-        if (settings.songs_enabled === false) {
-          return sendYemotTtsResponse(res, "שירים כבויים כרגע, אפשר לבקש משהו אחר", targetReturnFolder);
-        }
-  
-        let songTarget = songIntent.name;
-        if (songIntent.recommendation) {
-          const recommendedVideoId = await searchYoutubeVideoId("שירים ישראליים מומלצים", true);
-          if (!recommendedVideoId) {
-            return sendYemotTtsResponse(res, "לא הצלחתי לבחור שיר כרגע, נסה שוב בעוד רגע", targetReturnFolder);
-          }
-          songTarget = `https://www.youtube.com/watch?v=${recommendedVideoId}`;
-        } else if (!songTarget) {
-          return sendYemotTtsResponse(res, "איזה שיר תרצה לשמוע? אמור את שם השיר או האמן", targetReturnFolder);
-        }
-  
-        console.log(`🎵 [SongIntent] בקשת שיר ישירה זוהתה (${songIntent.recommendation ? "המלצה" : "שם/אמן"})`);
-        const played = await downloadAndUploadToYemot(songTarget, token, callerAudioId, audioTargetFolder);
-        if (played) {
-          const songRecord = await supabase.getSongByFileName(played, audioTargetFolder);
-          userSession.lastSong = songRecord ? {
-            title: songRecord.title, youtube_video_id: songRecord.youtube_video_id,
-            fileName: songRecord.yemot_file_name, folder: audioTargetFolder, savedAt: Date.now()
-          } : { target: songTarget, title: songTarget, fileName: played, folder: audioTargetFolder, savedAt: Date.now() };
-          conversationHistory.set(userPhone, userSession);
-          await supabase.saveSession(userPhone, userSession).catch(() => {});
-          console.log(`🏁 [Request Complete] שיר הושמע תוך ${Date.now() - reqStart}ms`);
-          return sendYemotSongResponse(res, audioTargetFolder, played, targetReturnFolder, songRecord?.title || songTarget);
-        }
-        return sendYemotTtsResponse(res, "לא הצלחתי להוריד את השיר מצטער, נסה שוב או אמור שם אחר", targetReturnFolder);
-      }
-
       if (!userSession.checkedSupabaseToday) {
         userSession.checkedSupabaseToday = true;
         try {
@@ -1439,37 +1374,6 @@ function createVoiceHandler(deps) {
         finalAnswerText = "אני לא יכול לענות כרגע יש תקלה זמנית אנא נסה שוב מאוחר יותר";
       }
   
-      // PLAY_SONG הוא מסלול גיבוי בלבד: פקודת המודל אינה הרשאה.
-      // נדרשת בקשת השמעה מפורשת בתמלול המקורי של המתקשר.
-      const modelSongRequest = parseSongRequest(finalAnswerText);
-      if (modelSongRequest !== null) {
-        if (!isExplicitSongRequest(normalizedTranscription)) {
-          console.warn("🛡️ [SongIntent] נדחתה פקודת PLAY_SONG ללא בקשת השמעה מפורשת בתמלול");
-          finalAnswerText = finalAnswerText.replace(/(?:^|\n)\s*PLAY_SONG\s*[:_\-]?\s*[^\r\n]*/i, "").trim();
-          if (!finalAnswerText) finalAnswerText = "לא הבנתי שביקשת להשמיע שיר. אם תרצה, אמור לי איזה שיר להשמיע";
-        } else if (settings.songs_enabled === false) {
-          return sendYemotTtsResponse(res, "שירים כבויים כרגע, אפשר לבקש משהו אחר", targetReturnFolder);
-        } else if (!modelSongRequest) {
-          return sendYemotTtsResponse(res, "איזה שיר תרצה לשמוע? אמור את שם השיר והאמן", targetReturnFolder);
-        } else {
-          console.log("🎵 [SongIntent] פקודת PLAY_SONG אושרה מול התמלול המקורי");
-          const played = await downloadAndUploadToYemot(modelSongRequest, token, callerAudioId, audioTargetFolder);
-          if (played) {
-            const songRecord = await supabase.getSongByFileName(played, audioTargetFolder);
-            userSession.lastSong = songRecord ? {
-              target: modelSongRequest, title: songRecord.title,
-              youtube_video_id: songRecord.youtube_video_id,
-              fileName: songRecord.yemot_file_name, folder: audioTargetFolder, savedAt: Date.now()
-            } : { target: modelSongRequest, title: modelSongRequest, fileName: played, folder: audioTargetFolder, savedAt: Date.now() };
-            conversationHistory.set(userPhone, userSession);
-            await supabase.saveSession(userPhone, userSession).catch(() => {});
-            console.log(`🏁 [Request Complete] שיר הושמע דרך מסלול הגיבוי תוך ${Date.now() - reqStart}ms`);
-            return sendYemotSongResponse(res, audioTargetFolder, played, targetReturnFolder, songRecord?.title || modelSongRequest);
-          }
-          return sendYemotTtsResponse(res, "לא הצלחתי להוריד את השיר מצטער, נסה שוב או אמור שם אחר", targetReturnFolder);
-        }
-      }
-  
       recordPhase("answer_ready", reqStart, "ok", { model: usedModelName, answer_chars: finalAnswerText.length });
       console.log(`💬 [Answer Ready] מודל: ${usedModelName} | אורך: ${finalAnswerText.length} תווים | זמן ביניים: ${Date.now() - reqStart}ms`);
   
@@ -1636,9 +1540,6 @@ function createVoiceHandler(deps) {
       } else {
         console.log("ℹ️ [Memory Gate] דילוג על ניתוח Gemini: ההקלטה אינה מועמדת לזיכרון משמעותי");
       }
-  
-      // פקודת PLAY_SONG לא מורשית מוסרת מהטקסט לפני הקראה.
-      finalAnswerText = finalAnswerText.replace(/PLAY_SONG\S*/gi, "").trim() || "לא הבנתי את הבקשה, אפשר לנסות שוב";
   
       // The opening prompt was already spoken before recording; do not greet again in the first answer.
   
