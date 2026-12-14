@@ -38,7 +38,6 @@ const {
   parseInitiativeMarker, classifyInitiativeFeedback, buildInitiativeMarker, selectProactiveProject, detectRecurringIssue, inferExplicitProjectStatus,
   detectExplicitPreferences, greetingFor
 } = require("./utils/conversation");
-const { parseTaskRequest, parseHebrewDateTime } = require("./utils/task-engine");
 const { TOOL_DECLARATIONS, createActionExecutor } = require("./services/action-mode");
 
 // קבצים זמניים נכתבים לתיקיית עבודה ייעודית מחוץ לקוד, כדי לא להשאיר זבל בתיקיית הפרויקט
@@ -306,7 +305,7 @@ const { handleAudioRequest } = createVoiceHandler({
   classifyConversationTopic, shouldMentionPreviousTopic, shouldGenerateConversationTopicSummary,
   shouldUseSemanticRecall, parseInitiativeMarker, classifyInitiativeFeedback, buildInitiativeMarker,
   selectProactiveProject, detectRecurringIssue, inferExplicitProjectStatus, detectExplicitPreferences,
-  greetingFor, parseTaskRequest, parseHebrewDateTime, TOOL_DECLARATIONS,
+  greetingFor, TOOL_DECLARATIONS,
   ADMIN_PHONE, ADMIN_PHONES, ADMIN_PASSWORD, processedCalls, conversationHistory, localBannedUsers,
   AI_BUDGET_MS, GEMINI_DEFAULT_MODEL, GEMINI_FAST_MODEL, GEMINI_SMART_MODEL,
   buildCallerAudioId, isTopicRecallQuestion, extractAfterTrigger, extractTopicKeywords,
