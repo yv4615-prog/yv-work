@@ -1,6 +1,7 @@
 "use strict";
 
 const { detectSpeechLanguage } = require("../utils/speech-language");
+const { inspectAudioBuffer } = require("../utils/audio-metadata");
 
 // Returns the current hour in Israel time for context-aware greetings.
 function israelParts() {
@@ -31,7 +32,7 @@ function createVoiceHandler(deps) {
     buildCallerAudioId, isTopicRecallQuestion, extractAfterTrigger, extractTopicKeywords,
     checkRateLimit, normalizeText, classifyConversationControl, buildConversationGuidance,
     callGeminiSimple, actionExecutor, isAuthorized, callerRequestQueue,
-    audioService, contextService, assistantTools
+    audioService, contextService, assistantTools, deepgramHttpsAgent
   } = deps;
   const {
     sendYemotReadResponse, sendYemotTtsResponse, sendYemotFileResponse,
@@ -385,15 +386,20 @@ function createVoiceHandler(deps) {
       if (deepgramApiKey) {
         const sttStart = Date.now();
         try {
-          console.log(`🎧 [Deepgram] שולח אודיו (${audioBuffer.byteLength} bytes) לתמלול...`);
+          const audioMetadata = inspectAudioBuffer(audioBuffer);
+          console.log(`🎧 [Deepgram] שולח אודיו (${audioBuffer.byteLength} bytes, ${audioMetadata.container}, ${audioMetadata.durationSeconds ?? "משך לא ידוע"}s) לתמלול...`);
+          if (audioMetadata.container === "unknown") {
+            console.warn("⚠️ [Deepgram] כותרת הקובץ אינה מזוהה; נשמר Content-Type הקיים audio/wav");
+          }
           const deepgramParams = new URLSearchParams({
             model: "nova-3",
             language: "multi",
             smart_format: "true"
           });
-          // Keep Hebrew as the preferred language while multilingual mode still detects English
-          // and mid-sentence Hebrew/English code-switching.
+          // Hint both expected languages: Hebrew remains first, while English is not disadvantaged
+          // in mixed Hebrew/English sentences. Nova-3 multilingual still auto-detects other speech.
           deepgramParams.append("language_hint", "he");
+          deepgramParams.append("language_hint", "en");
           if (userSession.isAdminAuthenticated) {
             ADMIN_KEYTERMS.forEach((term) => deepgramParams.append("keyterm", term));
           }
@@ -404,7 +410,8 @@ function createVoiceHandler(deps) {
             `https://api.deepgram.com/v1/listen?${deepgramParams.toString()}`,
             audioBuffer,
             {
-              headers: { Authorization: `Token ${deepgramApiKey}`, "Content-Type": "audio/wav" },
+              headers: { Authorization: `Token ${deepgramApiKey}`, "Content-Type": audioMetadata.contentType },
+              httpsAgent: deepgramHttpsAgent,
               timeout: 10000
             }
           );
@@ -415,7 +422,14 @@ function createVoiceHandler(deps) {
           }
           recordPhase("deepgram_primary", sttStart, transcribedText ? "ok" : "empty", {
             audio_bytes: audioBuffer?.byteLength || 0, transcript_chars: transcribedText.length,
-            language: userSession.language || "unknown"
+            language: userSession.language || "unknown",
+            audio_container: audioMetadata.container, audio_codec: audioMetadata.codec || null,
+            audio_duration_seconds: audioMetadata.durationSeconds || null,
+            audio_sample_rate_hz: audioMetadata.sampleRateHz || null,
+            audio_channels: audioMetadata.channels || null, audio_bits_per_sample: audioMetadata.bitsPerSample || null,
+            deepgram_audio_duration_seconds: Number(dgResponse.data?.metadata?.duration) || null,
+            deepgram_socket_reused: Boolean(dgResponse.request?.reusedSocket),
+            deepgram_request_id: dgResponse.headers?.["dg-request-id"] || null
           });
           console.log(`✅ [Deepgram] התמלול הושלם תוך ${Date.now() - sttStart}ms (${transcribedText.length} תווים)`);
         } catch (err) {
@@ -458,7 +472,8 @@ function createVoiceHandler(deps) {
             `https://api.deepgram.com/v1/listen?${hebrewParams.toString()}`,
             audioBuffer,
             {
-              headers: { Authorization: `Token ${deepgramApiKey}`, "Content-Type": "audio/wav" },
+              headers: { Authorization: `Token ${deepgramApiKey}`, "Content-Type": inspectAudioBuffer(audioBuffer).contentType },
+              httpsAgent: deepgramHttpsAgent,
               timeout: 10000
             }
           );
