@@ -2,6 +2,7 @@
 
 const fs = require("fs");
 const path = require("path");
+const FormData = require("form-data");
 
 function createAudioService({ axios, ffmpeg, workDir, sanitizeYemotText, safeErrorMeta }) {
   const WORK_DIR = workDir;
