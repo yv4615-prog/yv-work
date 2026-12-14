@@ -179,6 +179,62 @@ function createAssistantTools(deps) {
     originalConsoleError(...args);
   };
   
+  // Semantic routing for ordinary conversational features. Security, consent, admin,
+  // destructive confirmations and safety filters are deliberately handled elsewhere.
+  async function classifySemanticIntent({ text, history = [], apiKeys = [] } = {}) {
+    const utterance = String(text || "").trim().slice(0, 1200);
+    if (!utterance || !Array.isArray(apiKeys) || !apiKeys.length) return { intent: "none", confidence: 0 };
+    const allowed = new Set([
+      "none", "search", "weather", "traffic", "practice_start", "practice_stop",
+      "practice_progress", "summary", "profile", "deep_details",
+      "set_name", "set_city", "language_english", "language_hebrew"
+    ]);
+    const recent = (Array.isArray(history) ? history : []).slice(-6).map((turn) => ({
+      role: turn.role === "assistant" ? "assistant" : "user",
+      text: String(turn.content || "").slice(0, 350)
+    }));
+    const prompt = [
+      "Classify the user's CURRENT conversational intent from meaning and conversation context, not keywords.",
+      "Return valid JSON only: {\"intent\":\"...\",\"confidence\":0.0,\"city\":\"\",\"name\":\"\",\"query\":\"\"}.",
+      "Allowed intents: none, search, weather, traffic, practice_start, practice_stop, practice_progress, summary, profile, deep_details, set_name, set_city, language_english, language_hebrew.",
+      "Use none for ordinary chat, ambiguous requests, or when the intent is not clear. Confidence must be 0..1.",
+      "search means the user wants web research or up-to-date facts; weather means a weather forecast/current conditions; traffic means road congestion/traffic conditions.",
+      "practice_start/stop/progress refer to the English-learning practice feature. summary asks for a recap of previous conversations; profile asks for a broader personal profile/analysis; deep_details asks to expand the immediately preceding answer.",
+      "set_name or set_city only when the user clearly states a new preferred name or residence city. Extract only the value, never infer it.",
+      "language_english/hebrew only when the user clearly asks to switch the conversation language.",
+      "Do NOT classify consent, password entry, administrator commands, account permissions, deletion, irreversible actions, or safety/emergency content. These are handled by separate protected flows; return none.",
+      "Do not infer an intent merely because a word appears in the sentence. Understand negation, quotations, hypotheticals, and references to prior turns.",
+      "Conversation:",
+      JSON.stringify(recent),
+      "Current user message:",
+      utterance
+    ].join("\n");
+    for (const key of apiKeys.slice(0, 2)) {
+      try {
+        const response = await callGeminiSimple(fastModel, {
+          contents: [{ role: "user", parts: [{ text: prompt }] }],
+          generationConfig: { temperature: 0, maxOutputTokens: 120, responseMimeType: "application/json" }
+        }, key, 3500);
+        const raw = (response?.data?.candidates?.[0]?.content?.parts || []).map((part) => part.text || "").join("").trim();
+        if (!raw) continue;
+        const parsed = JSON.parse(raw.replace(/^```(?:json)?/i, "").replace(/```$/i, "").trim());
+        const intent = allowed.has(parsed.intent) ? parsed.intent : "none";
+        const confidence = Number(parsed.confidence);
+        if (!Number.isFinite(confidence) || confidence < 0.78 || intent === "none") return { intent: "none", confidence: Number.isFinite(confidence) ? confidence : 0 };
+        return {
+          intent,
+          confidence: Math.min(1, confidence),
+          city: intent === "weather" || intent === "set_city" ? String(parsed.city || "").trim().slice(0, 80) : "",
+          name: intent === "set_name" ? String(parsed.name || "").trim().slice(0, 60) : "",
+          query: intent === "search" ? String(parsed.query || utterance).trim().slice(0, 300) : ""
+        };
+      } catch (error) {
+        console.warn("⚠️ [Semantic Intent] classification unavailable:", safeErrorMeta(error));
+      }
+    }
+    return { intent: "none", confidence: 0 };
+  }
+
   // "שתיים שתיים שלוש" או "2 2 3" -> "223"
   const SPOKEN_DIGITS = { אפס: "0", אחת: "1", אחד: "1", שתיים: "2", שניים: "2", שתי: "2", שלוש: "3", ארבע: "4", ארבעה: "4", חמש: "5", שש: "6", שבע: "7", שמונה: "8", תשע: "9" };
   function spokenToDigits(text) {
@@ -675,6 +731,7 @@ function createAssistantTools(deps) {
     isAdminLocked,
     registerAdminFail,
     detectSearchIntent,
+    classifySemanticIntent,
     fuzzyIncludes,
     getWeatherText,
     callPracticeTutor,
