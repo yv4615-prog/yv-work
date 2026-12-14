@@ -87,3 +87,19 @@ test("semantic classifier extracts structured response preferences", async () =>
     responseStyle: "concise", tone: "friendly", followUp: null, initiative: "off"
   });
 });
+
+test("semantic classifier supports contextual task and initiative follow-ups", async () => {
+  const completed = makeAssistantTools({ intent: "task_followup_complete", confidence: 0.91 });
+  assert.equal((await completed.tools.classifySemanticIntent({
+    text: "כן, סיימתי את זה",
+    history: [{ role: "assistant", content: "הספקת להשלים את המשימה שרשמנו?" }],
+    apiKeys: ["test-key"]
+  })).intent, "task_followup_complete");
+
+  const declined = makeAssistantTools({ intent: "initiative_decline", confidence: 0.9 });
+  assert.equal((await declined.tools.classifySemanticIntent({
+    text: "לא כרגע, נשאיר את זה לפעם אחרת",
+    history: [{ role: "assistant", content: "רוצה שנתחיל לטפל בשלב הבא של הפרויקט?" }],
+    apiKeys: ["test-key"]
+  })).intent, "initiative_decline");
+});
