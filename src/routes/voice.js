@@ -1088,7 +1088,7 @@ function createVoiceHandler(deps) {
         };
   
         const generateWithGemini = async () => {
-          const availableActionTools = searchContext ? TOOL_DECLARATIONS.filter((tool) => tool.name !== "web_search") : TOOL_DECLARATIONS;
+          const availableActionTools = settings.search_enabled === false || searchContext ? TOOL_DECLARATIONS.filter((tool) => tool.name !== "web_search") : TOOL_DECLARATIONS;
           for (let k = 0; k < geminiKeys.length; k++) {
             const remainingBudget = aiBudget - (Date.now() - reqStart);
             if (remainingBudget < 1800) break;
