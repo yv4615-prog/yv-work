@@ -682,7 +682,7 @@ function createVoiceHandler(deps) {
           const completed = await supabase.completeUserTask(userPhone, pendingTask.taskId);
           return sendYemotTtsResponse(res, completed ? "מצוין, סימנתי שהמשימה הושלמה" : "לא הצלחתי לעדכן את המשימה", targetReturnFolder);
         }
-        if (/^(?:לא|עוד לא|עדיין לא|לא הספקתי|לא סיימתי|עדיין לא סיימתי)(?:\\s|$)/i.test(normalizedTranscription)) {
+        if (/^(?:לא|עוד לא|עדיין לא|לא הספקתי|לא סיימתי|עדיין לא סיימתי)(?:\s|$)/i.test(normalizedTranscription)) {
           userSession.pendingTaskFlow = null;
           const nextCheck = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
           const deferred = await supabase.updateUserTask(userPhone, pendingTask.taskId, nextCheck);
