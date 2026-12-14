@@ -28,6 +28,7 @@ create table if not exists public.bot_sessions (
   user_name text,
   user_city text,
   blocked_attempts integer not null default 0,
+  pending_task_flow jsonb,
   updated_at timestamptz not null default now()
 );
 
