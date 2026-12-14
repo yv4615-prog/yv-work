@@ -187,7 +187,7 @@ function createAssistantTools(deps) {
     const allowed = new Set([
       "none", "search", "weather", "traffic", "practice_start", "practice_stop",
       "practice_progress", "summary", "profile", "deep_details", "recall", "time", "date", "weekday", "conversation_reset",
-      "set_name", "set_city", "language_english", "language_hebrew"
+      "set_name", "set_city", "language_english", "language_hebrew", "preference_update"
     ]);
     const recent = (Array.isArray(history) ? history : []).slice(-6).map((turn) => ({
       role: turn.role === "assistant" ? "assistant" : "user",
@@ -201,7 +201,7 @@ function createAssistantTools(deps) {
       "search means the user wants web research or up-to-date facts; weather means a weather forecast/current conditions; traffic means road congestion/traffic conditions.",
       "practice_start/stop/progress refer to the English-learning practice feature. summary asks for a recap of previous conversations; profile asks for a broader personal profile/analysis; deep_details asks to expand the immediately preceding answer; recall asks what was said earlier about a topic or project. time/date/weekday ask for the current local time, date or day; conversation_reset clearly asks to restart the current conversation, not delete saved data.",
       "set_name or set_city only when the user clearly states a new preferred name or residence city. Extract only the value, never infer it.",
-      "language_english/hebrew only when the user clearly asks to switch the conversation language.",
+      "language_english/hebrew only when the user clearly asks to switch the conversation language. preference_update only for a clear request to change how you respond; extract responseStyle=concise|detailed, tone=friendly|professional, followUp=minimal|proactive, initiative=off|on. Use null for every field not explicitly requested.",
       "Do NOT classify consent, password entry, administrator commands, account permissions, deletion, irreversible actions, or safety/emergency content. These are handled by separate protected flows; return none.",
       "Do not infer an intent merely because a word appears in the sentence. Understand negation, quotations, hypotheticals, and references to prior turns.",
       "Conversation:",
@@ -229,7 +229,13 @@ function createAssistantTools(deps) {
           confidence: Math.min(1, confidence),
           city: intent === "weather" || intent === "set_city" ? String(parsed.city || "").trim().slice(0, 80) : "",
           name: intent === "set_name" ? String(parsed.name || "").trim().slice(0, 60) : "",
-          query: intent === "search" ? String(parsed.query || utterance).trim().slice(0, 300) : ""
+          query: intent === "search" ? String(parsed.query || utterance).trim().slice(0, 300) : "",
+          preferences: intent === "preference_update" && parsed.preferences && typeof parsed.preferences === "object" ? {
+            responseStyle: ["concise", "detailed"].includes(parsed.preferences.responseStyle) ? parsed.preferences.responseStyle : null,
+            tone: ["friendly", "professional"].includes(parsed.preferences.tone) ? parsed.preferences.tone : null,
+            followUp: ["minimal", "proactive"].includes(parsed.preferences.followUp) ? parsed.preferences.followUp : null,
+            initiative: ["off", "on"].includes(parsed.preferences.initiative) ? parsed.preferences.initiative : null
+          } : null
         };
       } catch (error) {
         console.warn("⚠️ [Semantic Intent] classification unavailable:", safeErrorMeta(error));
