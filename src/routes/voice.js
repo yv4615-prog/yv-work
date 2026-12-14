@@ -639,32 +639,6 @@ function createVoiceHandler(deps) {
         return sendYemotTtsResponse(res, "אמור אשר כדי למחוק את כל השיחות והנתונים שלך, או אמור בטל", targetReturnFolder);
       }
   
-      // ---- Action Mode: פעולות אישיות מוגדרות מראש, לפי מספר הטלפון בלבד ----
-      const explicitPreferences = detectExplicitPreferences(transcribedText);
-      if (Object.keys(explicitPreferences).length > 0) {
-        const writes = [];
-        if (explicitPreferences.responseStyle) {
-          userSession.responseStyle = explicitPreferences.responseStyle;
-          writes.push(supabase.saveMemoryFact(userPhone, "preferences", "response_style",
-            explicitPreferences.responseStyle === "concise" ? "המשתמש מעדיף תשובות קצרות וישירות" : "המשתמש מעדיף הסברים מפורטים והדרגתיים"));
-        }
-        if (explicitPreferences.tone) writes.push(supabase.saveMemoryFact(userPhone, "preferences", "conversation_tone",
-          explicitPreferences.tone === "friendly" ? "חברי, טבעי ולא רשמי" : "מקצועי ומכבד"));
-        if (explicitPreferences.followUp) writes.push(supabase.saveMemoryFact(userPhone, "preferences", "follow_up_style",
-          explicitPreferences.followUp === "minimal" ? "לא להוסיף שאלות המשך בסוף תשובות מלאות" : "אפשר להציע המשך כשזה מועיל"));
-        if (explicitPreferences.initiative) writes.push(supabase.saveMemoryFact(userPhone, "preferences", "initiative_style", explicitPreferences.initiative));
-        await Promise.all(writes);
-        conversationHistory.set(userPhone, userSession);
-        const confirmation = explicitPreferences.tone
-          ? (explicitPreferences.tone === "friendly" ? "סבבה, אדבר איתך בצורה טבעית וחברית" : "כמובן, אשמור על סגנון מקצועי")
-          : explicitPreferences.followUp
-            ? (explicitPreferences.followUp === "minimal" ? "הבנתי, לא אוסיף שאלות סתם בסוף תשובות" : "הבנתי, אציע המשך כשזה באמת יעזור")
-            : explicitPreferences.initiative
-              ? (explicitPreferences.initiative === "off" ? "הבנתי, לא אעלה יוזמות מיוזמתי" : "הבנתי, אציע יוזמות כשיש להן ערך אמיתי")
-              : (explicitPreferences.responseStyle === "concise" ? "מעכשיו אענה בקצרה ולעניין" : "מעכשיו ארחיב ואסביר יותר");
-        return sendYemotTtsResponse(res, confirmation, targetReturnFolder);
-      }
-  
       // מעקב יזום שכבר נקבע נשאר stateful; כל זיהוי כוונה חדש נעשה סמנטית
       // באמצעות Gemini Action Mode והכלים המאובטחים, ללא רשימות מילות טריגר.
       const pendingTask = userSession.pendingTaskFlow;
@@ -708,6 +682,31 @@ function createVoiceHandler(deps) {
         userSession.language = "he";
       }
       conversationHistory.set(userPhone, userSession);
+
+      const explicitPreferences = semanticIntent.preferences || {};
+      if (Object.values(explicitPreferences).some(Boolean)) {
+        const writes = [];
+        if (explicitPreferences.responseStyle) {
+          userSession.responseStyle = explicitPreferences.responseStyle;
+          writes.push(supabase.saveMemoryFact(userPhone, "preferences", "response_style",
+            explicitPreferences.responseStyle === "concise" ? "המשתמש מעדיף תשובות קצרות וישירות" : "המשתמש מעדיף הסברים מפורטים והדרגתיים"));
+        }
+        if (explicitPreferences.tone) writes.push(supabase.saveMemoryFact(userPhone, "preferences", "conversation_tone",
+          explicitPreferences.tone === "friendly" ? "חברי, טבעי ולא רשמי" : "מקצועי ומכבד"));
+        if (explicitPreferences.followUp) writes.push(supabase.saveMemoryFact(userPhone, "preferences", "follow_up_style",
+          explicitPreferences.followUp === "minimal" ? "לא להוסיף שאלות המשך בסוף תשובות מלאות" : "אפשר להציע המשך כשזה מועיל"));
+        if (explicitPreferences.initiative) writes.push(supabase.saveMemoryFact(userPhone, "preferences", "initiative_style", explicitPreferences.initiative));
+        await Promise.all(writes);
+        conversationHistory.set(userPhone, userSession);
+        const confirmation = explicitPreferences.tone
+          ? (explicitPreferences.tone === "friendly" ? "סבבה, אדבר איתך בצורה טבעית וחברית" : "כמובן, אשמור על סגנון מקצועי")
+          : explicitPreferences.followUp
+            ? (explicitPreferences.followUp === "minimal" ? "הבנתי, לא אוסיף שאלות סתם בסוף תשובות" : "הבנתי, אציע המשך כשזה באמת יעזור")
+            : explicitPreferences.initiative
+              ? (explicitPreferences.initiative === "off" ? "הבנתי, לא אעלה יוזמות מיוזמתי" : "הבנתי, אציע יוזמות כשיש להן ערך אמיתי")
+              : (explicitPreferences.responseStyle === "concise" ? "מעכשיו אענה בקצרה ולעניין" : "מעכשיו ארחיב ואסביר יותר");
+        return sendYemotTtsResponse(res, confirmation, targetReturnFolder);
+      }
 
       // ---- תרגול אנגלית: המורה מנהל את השיעור. התלמיד רק עונה ----
       if (userSession.practice) {
