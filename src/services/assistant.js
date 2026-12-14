@@ -186,7 +186,7 @@ function createAssistantTools(deps) {
     if (!utterance || !Array.isArray(apiKeys) || !apiKeys.length) return { intent: "none", confidence: 0 };
     const allowed = new Set([
       "none", "search", "weather", "traffic", "practice_start", "practice_stop",
-      "practice_progress", "summary", "profile", "deep_details",
+      "practice_progress", "summary", "profile", "deep_details", "recall", "time", "date", "weekday",
       "set_name", "set_city", "language_english", "language_hebrew"
     ]);
     const recent = (Array.isArray(history) ? history : []).slice(-6).map((turn) => ({
@@ -196,10 +196,10 @@ function createAssistantTools(deps) {
     const prompt = [
       "Classify the user's CURRENT conversational intent from meaning and conversation context, not keywords.",
       "Return valid JSON only: {\"intent\":\"...\",\"confidence\":0.0,\"city\":\"\",\"name\":\"\",\"query\":\"\"}.",
-      "Allowed intents: none, search, weather, traffic, practice_start, practice_stop, practice_progress, summary, profile, deep_details, set_name, set_city, language_english, language_hebrew.",
+      "Allowed intents: none, search, weather, traffic, practice_start, practice_stop, practice_progress, summary, profile, deep_details, recall, time, date, weekday, set_name, set_city, language_english, language_hebrew.",
       "Use none for ordinary chat, ambiguous requests, or when the intent is not clear. Confidence must be 0..1.",
       "search means the user wants web research or up-to-date facts; weather means a weather forecast/current conditions; traffic means road congestion/traffic conditions.",
-      "practice_start/stop/progress refer to the English-learning practice feature. summary asks for a recap of previous conversations; profile asks for a broader personal profile/analysis; deep_details asks to expand the immediately preceding answer.",
+      "practice_start/stop/progress refer to the English-learning practice feature. summary asks for a recap of previous conversations; profile asks for a broader personal profile/analysis; deep_details asks to expand the immediately preceding answer; recall asks what was said earlier about a topic or project. time/date/weekday ask for the current local time, date or day.",
       "set_name or set_city only when the user clearly states a new preferred name or residence city. Extract only the value, never infer it.",
       "language_english/hebrew only when the user clearly asks to switch the conversation language.",
       "Do NOT classify consent, password entry, administrator commands, account permissions, deletion, irreversible actions, or safety/emergency content. These are handled by separate protected flows; return none.",
@@ -214,7 +214,7 @@ function createAssistantTools(deps) {
         const response = await callGeminiSimple(fastModel, {
           contents: [{ role: "user", parts: [{ text: prompt }] }],
           generationConfig: { temperature: 0, maxOutputTokens: 120, responseMimeType: "application/json" }
-        }, key, 3500);
+        }, key, Math.min(1700, remaining));
         const raw = (response?.data?.candidates?.[0]?.content?.parts || []).map((part) => part.text || "").join("").trim();
         if (!raw) continue;
         const parsed = JSON.parse(raw.replace(/^```(?:json)?/i, "").replace(/```$/i, "").trim());
