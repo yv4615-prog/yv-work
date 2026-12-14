@@ -639,24 +639,6 @@ function createVoiceHandler(deps) {
         return sendYemotTtsResponse(res, "אמור אשר כדי למחוק את כל השיחות והנתונים שלך, או אמור בטל", targetReturnFolder);
       }
   
-      // מעקב יזום שכבר נקבע נשאר stateful; כל זיהוי כוונה חדש נעשה סמנטית
-      // באמצעות Gemini Action Mode והכלים המאובטחים, ללא רשימות מילות טריגר.
-      const pendingTask = userSession.pendingTaskFlow;
-      if (pendingTask?.stage === "follow_up") {
-        if (/^(כן|כן סיימתי|סיימתי|השלמתי|בוצע|טיפלתי בזה)$/i.test(normalizedTranscription)) {
-          userSession.pendingTaskFlow = null;
-          const completed = await supabase.completeUserTask(userPhone, pendingTask.taskId);
-          return sendYemotTtsResponse(res, completed ? "מצוין, סימנתי שהמשימה הושלמה" : "לא הצלחתי לעדכן את המשימה", targetReturnFolder);
-        }
-        if (/^(?:לא|עוד לא|עדיין לא|לא הספקתי|לא סיימתי|עדיין לא סיימתי)(?:\s|$)/i.test(normalizedTranscription)) {
-          userSession.pendingTaskFlow = null;
-          const nextCheck = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
-          const deferred = await supabase.updateUserTask(userPhone, pendingTask.taskId, nextCheck);
-          return sendYemotTtsResponse(res, deferred ? "אין בעיה, אדחה את המעקב למחר" : "לא הצלחתי לדחות את המעקב", targetReturnFolder);
-        }
-        userSession.pendingTaskFlow = null;
-      }
-
       // Semantic interpretation is used only for ordinary conversational features.
       // Consent, safety, admin authentication/permissions and deletion confirmations
       // have already been handled by their unchanged protected paths above.
@@ -670,6 +652,22 @@ function createVoiceHandler(deps) {
         intent: semanticIntent.intent, confidence: semanticIntent.confidence
       });
       console.log(`🧭 [Semantic Intent] intent=${semanticIntent.intent} confidence=${semanticIntent.confidence} duration_ms=${Date.now() - semanticIntentStartedAt}`);
+      const pendingTask = userSession.pendingTaskFlow;
+      if (pendingTask?.stage === "follow_up") {
+        if (semanticIntent.intent === "task_followup_complete") {
+          userSession.pendingTaskFlow = null;
+          const completed = await supabase.completeUserTask(userPhone, pendingTask.taskId);
+          return sendYemotTtsResponse(res, completed ? "מצוין, סימנתי שהמשימה הושלמה" : "לא הצלחתי לעדכן את המשימה", targetReturnFolder);
+        }
+        if (semanticIntent.intent === "task_followup_defer") {
+          userSession.pendingTaskFlow = null;
+          const nextCheck = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+          const deferred = await supabase.updateUserTask(userPhone, pendingTask.taskId, nextCheck);
+          return sendYemotTtsResponse(res, deferred ? "אין בעיה, אדחה את המעקב למחר" : "לא הצלחתי לדחות את המעקב", targetReturnFolder);
+        }
+        userSession.pendingTaskFlow = null;
+      }
+
       if (semanticIntent.intent === "set_name" && semanticIntent.name) {
         userSession.userName = semanticIntent.name;
         await supabase.saveMemoryFact(userPhone, "profile", "name", semanticIntent.name);
@@ -958,7 +956,7 @@ function createVoiceHandler(deps) {
         const factsLookup = factsResult.value;
         facts = factsLookup.rows;
         memoryFactsStatus = factsLookup.status;
-        const initiativeFeedback = classifyInitiativeFeedback(transcribedText);
+        const initiativeFeedback = semanticIntent.intent === "initiative_accept" ? "accepted" : semanticIntent.intent === "initiative_decline" ? "declined" : null;
         const activeInitiativePromptKey = userSession.pendingInitiativePromptKey;
         userSession.pendingInitiativePromptKey = null;
         if (initiativeFeedback && activeInitiativePromptKey) {
