@@ -664,17 +664,55 @@ function createVoiceHandler(deps) {
       if (userSession.responseStyle === "concise") semanticSystemInstruction += "\nPrefer a concise, direct answer.";
       if (userSession.responseStyle === "detailed") semanticSystemInstruction += "\nPrefer a detailed, step-by-step answer.";
       const semanticIntentStartedAt = Date.now();
-      const semanticIntent = await classifySemanticIntent({
+      const semanticIntentPromise = classifySemanticIntent({
         text: transcribedText,
         history: userSession.history,
         apiKeys: geminiKeys,
         systemInstruction: semanticSystemInstruction,
         model: semanticModel
       });
+
+      // Start independent, read-only user context loads while Gemini classifies intent.
+      // These reads are deliberately below consent, safety, admin and deletion gates.
+      const profileLookupStartedAt = Date.now();
+      const profileLookupPromise = !userSession.checkedSupabaseToday
+        ? Promise.all([
+            supabase.getLatestUserNameForToday(userPhone),
+            supabase.getLatestUserCityForToday(userPhone)
+          ]).then(([savedName, savedCity]) => ({ savedName, savedCity }), (error) => ({ error }))
+        : Promise.resolve({ skipped: true });
+      const relatedKeywords = expandSemanticTokens(extractTopicKeywords(transcribedText)).slice(0, 8);
+      const relatedLookupStartedAt = Date.now();
+      const relatedLookupPromise = relatedKeywords.length
+        ? supabase.searchAllConversationsDetailed(userPhone, relatedKeywords, 8).then(
+            (value) => ({ value }), (error) => ({ error })
+          )
+        : Promise.resolve({ value: { status: "ok", rows: [] } });
+      const latestConversationPromise = supabase.getLatestConversationForToday(userPhone).then(
+        (value) => ({ value }), (error) => ({ error })
+      );
+
+      const ensureProfileLoaded = async () => {
+        if (userSession.checkedSupabaseToday) return;
+        userSession.checkedSupabaseToday = true;
+        const profileResult = await profileLookupPromise;
+        if (profileResult.error) {
+          console.warn("⚠️ [Supabase Profile] כשל בשליפת שם/עיר:", safeErrorMeta(profileResult.error));
+          return;
+        }
+        if (profileResult.savedName && semanticIntent.intent !== "set_name") userSession.userName = profileResult.savedName;
+        if (profileResult.savedCity && semanticIntent.intent !== "set_city") userSession.userCity = profileResult.savedCity;
+        recordPhase("profile_lookup", profileLookupStartedAt, "ok", {
+          name_found: Boolean(profileResult.savedName), city_found: Boolean(profileResult.savedCity)
+        });
+      };
+
+      const semanticIntent = await semanticIntentPromise;
       recordPhase("semantic_intent", semanticIntentStartedAt, semanticIntent.intent === "none" ? "none" : "matched", {
         intent: semanticIntent.intent, confidence: semanticIntent.confidence
       });
       console.log(`🧭 [Semantic Intent] intent=${semanticIntent.intent} confidence=${semanticIntent.confidence} duration_ms=${Date.now() - semanticIntentStartedAt}`);
+      console.log(`⏱️ [Context Prefetch] חיפוש שיחות והיסטוריה התחיל במקביל לסיווג (${Date.now() - relatedLookupStartedAt}ms מאז ההפעלה)`);
       const pendingTask = userSession.pendingTaskFlow;
       if (pendingTask?.stage === "follow_up") {
         if (semanticIntent.intent === "task_followup_complete") {
@@ -809,6 +847,7 @@ function createVoiceHandler(deps) {
   
       // ---- מזג אוויר לפי העיר השמורה, או עיר שנאמרה באותה בקשה ----
       if (semanticIntent.intent === "weather") {
+        await ensureProfileLoaded();
         const city = semanticIntent.city || userSession.userCity;
         if (!city) {
           return sendYemotTtsResponse(res, "לא יודע באיזו עיר אתה נמצא. אמור אני גר ב ושם העיר, ואז אענה על מזג האוויר", targetReturnFolder);
@@ -825,19 +864,7 @@ function createVoiceHandler(deps) {
         return sendYemotTtsResponse(res, "אין לי כרגע מידע על פקקים בזמן אמת", targetReturnFolder);
       }
   
-      if (!userSession.checkedSupabaseToday) {
-        userSession.checkedSupabaseToday = true;
-        try {
-          const [savedName, savedCity] = await Promise.all([
-            supabase.getLatestUserNameForToday(userPhone),
-            supabase.getLatestUserCityForToday(userPhone)
-          ]);
-          if (savedName) userSession.userName = savedName;
-          if (savedCity) userSession.userCity = savedCity;
-        } catch (err) {
-          console.warn("⚠️ [Supabase Profile] כשל בשליפת שם/עיר:", safeErrorMeta(err));
-        }
-      }
+      await ensureProfileLoaded();
   
       if (semanticIntent.intent === "conversation_reset") {
         conversationHistory.set(userPhone, {
@@ -863,13 +890,13 @@ function createVoiceHandler(deps) {
       let projectResolution = null;
   
       if (isRecallRequested) {
-        const keywords = extractTopicKeywords(transcribedText);
-        const searchKeywords = expandSemanticTokens(keywords).slice(0, 8);
-        console.log(`🔎 [Topic Recall] זוהתה שאלת היזכרות | ${searchKeywords.length} מילות נושא סמנטיות`);
-        const [lookup, factsLookup] = await Promise.all([
-          supabase.searchAllConversationsDetailed(userPhone, searchKeywords, 8),
+        console.log(`🔎 [Topic Recall] זוהתה שאלת היזכרות | ${relatedKeywords.length} מילות נושא סמנטיות`);
+        const [lookupResult, factsLookup] = await Promise.all([
+          relatedLookupPromise,
           supabase.getProjectMemoriesDetailed(userPhone, 30)
         ]);
+        if (lookupResult.error) throw lookupResult.error;
+        const lookup = lookupResult.value;
         projectResolution = resolveProjectReference(transcribedText,
           (factsLookup.rows || []).filter((fact) => fact.category === "projects"));
         const matchedRows = lookup.rows;
@@ -902,17 +929,12 @@ function createVoiceHandler(deps) {
           console.warn("⚠️ [Summary] כשל בשליפת היסטוריה:", safeErrorMeta(err));
         }
       } else {
-        const relatedKeywords = expandSemanticTokens(extractTopicKeywords(transcribedText)).slice(0, 8);
-        // Fetch the latest turn concurrently with the related-memory search. It is only
-        // consumed when the search has no matches, so there is no serial fallback wait.
-        const latestConversationPromise = supabase.getLatestConversationForToday(userPhone).then(
-          (value) => ({ value }),
-          (error) => ({ error })
-        );
-        const lookup = relatedKeywords.length
-          ? await supabase.searchAllConversationsDetailed(userPhone, relatedKeywords, 8)
-          : { status: "ok", rows: [] };
-        let relatedRows = lookup.rows.slice(0, 4);
+        // Both reads were started alongside semantic routing. The latest turn is
+        // consumed only when related-memory search has no matches.
+        const lookupResult = await relatedLookupPromise;
+        if (lookupResult.error) throw lookupResult.error;
+        const lookup = lookupResult.value;
+        let relatedRows = (lookup.rows || []).slice(0, 4);
         if (!relatedRows.length && lookup.status === "ok" && shouldUseSemanticRecall(transcribedText)) {
           const semanticLookup = await searchSemanticMemories(userPhone, transcribedText, geminiKeys);
           if (semanticLookup.status === "ok") relatedRows = semanticLookup.rows;
