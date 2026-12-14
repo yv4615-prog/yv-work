@@ -25,7 +25,7 @@ function createVoiceHandler(deps) {
     classifyConversationTopic, shouldMentionPreviousTopic, shouldGenerateConversationTopicSummary,
     shouldUseSemanticRecall, parseInitiativeMarker, classifyInitiativeFeedback, buildInitiativeMarker,
     selectProactiveProject, detectRecurringIssue, inferExplicitProjectStatus, detectExplicitPreferences,
-    greetingFor, parseTaskRequest, parseHebrewDateTime, TOOL_DECLARATIONS,
+    greetingFor, TOOL_DECLARATIONS,
     ADMIN_PHONE, ADMIN_PHONES = ADMIN_PHONE ? [ADMIN_PHONE] : [], ADMIN_PASSWORD, processedCalls, conversationHistory, localBannedUsers,
     AI_BUDGET_MS, GEMINI_DEFAULT_MODEL, GEMINI_FAST_MODEL, GEMINI_SMART_MODEL,
     buildCallerAudioId, isTopicRecallQuestion, extractAfterTrigger, extractTopicKeywords,
