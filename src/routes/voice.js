@@ -38,7 +38,7 @@ function createVoiceHandler(deps) {
     generateAndUploadGoogleTts
   } = audioService;
   const {
-    recentErrors, spokenToDigits, isAdminLocked, registerAdminFail, detectSearchIntent, classifySemanticIntent,
+    recentErrors, spokenToDigits, isAdminLocked, registerAdminFail, classifySemanticIntent,
     fuzzyIncludes, getWeatherText, callPracticeTutor, buildPracticeInstruction, summarizeProgress,
     respondWithSpeech, containsAnyPhrase, spokenTimeNow, spokenDateNow, spokenWeekdayNow,
     buildGreeting, emergencyReply, CONSENT_QUESTION, consentPending, ADMIN_HELP_TEXT, handleAdminCommand,
@@ -572,15 +572,7 @@ function createVoiceHandler(deps) {
         }
       }
   
-      const newName = extractAfterTrigger(normalizedTranscription, config.nameTriggers.map(normalizeText), 1);
-      if (newName) userSession.userName = newName;
-      const newCity = extractAfterTrigger(normalizedTranscription, config.cityTriggers.map(normalizeText), 2);
-      if (newCity) userSession.userCity = newCity;
-      const memoryWrites = [];
-      if (newName) memoryWrites.push(supabase.saveMemoryFact(userPhone, "profile", "name", newName));
-      if (newCity) memoryWrites.push(supabase.saveMemoryFact(userPhone, "profile", "city", newCity));
-      if (memoryWrites.length) await Promise.all(memoryWrites);
-  
+
       if (!userSession.isAdminAuthenticated && !userSession.awaitingAdminPassword && isAdminUser && config.adminLoginTriggers.some((t) => normalizedTranscription.includes(t))) {
         if (!ADMIN_PASSWORD) {
           return sendYemotTtsResponse(res, "מצב מנהל לא מוגדר במערכת", targetReturnFolder);
@@ -694,12 +686,16 @@ function createVoiceHandler(deps) {
       // Semantic interpretation is used only for ordinary conversational features.
       // Consent, safety, admin authentication/permissions and deletion confirmations
       // have already been handled by their unchanged protected paths above.
+      const semanticIntentStartedAt = Date.now();
       const semanticIntent = await classifySemanticIntent({
         text: transcribedText,
         history: userSession.history,
         apiKeys: geminiKeys
       });
-      console.log(`🧭 [Semantic Intent] intent=${semanticIntent.intent} confidence=${semanticIntent.confidence}`);
+      recordPhase("semantic_intent", semanticIntentStartedAt, semanticIntent.intent === "none" ? "none" : "matched", {
+        intent: semanticIntent.intent, confidence: semanticIntent.confidence
+      });
+      console.log(`🧭 [Semantic Intent] intent=${semanticIntent.intent} confidence=${semanticIntent.confidence} duration_ms=${Date.now() - semanticIntentStartedAt}`);
       if (semanticIntent.intent === "set_name" && semanticIntent.name) {
         userSession.userName = semanticIntent.name;
         await supabase.saveMemoryFact(userPhone, "profile", "name", semanticIntent.name);
@@ -785,10 +781,10 @@ function createVoiceHandler(deps) {
       if (shortQuestion && containsAnyPhrase(normalizedTranscription, ["מה השעה", "כמה השעה", "מה הזמן", "מה השעה עכשיו", "כמה השעה עכשיו"])) {
         return sendYemotTtsResponse(res, spokenTimeNow(), targetReturnFolder);
       }
-      if (shortQuestion && containsAnyPhrase(normalizedTranscription, ["מה התאריך", "איזה תאריך", "מה התאריך היום", "מה היום בתאריך"])) {
+      if (semanticIntent.intent === "date") {
         return sendYemotTtsResponse(res, spokenDateNow(), targetReturnFolder);
       }
-      if (shortQuestion && containsAnyPhrase(normalizedTranscription, ["איזה יום היום", "איזה יום זה", "מה היום", "מה יום היום"])) {
+      if (semanticIntent.intent === "weekday") {
         return sendYemotTtsResponse(res, spokenWeekdayNow(), targetReturnFolder);
       }
   
@@ -843,7 +839,7 @@ function createVoiceHandler(deps) {
   
       const contextLookupStartedAt = Date.now();
       const isSummaryRequested = semanticIntent.intent === "summary";
-      const isRecallRequested = isTopicRecallQuestion(transcribedText);
+      const isRecallRequested = semanticIntent.intent === "recall";
       const isProfileRequested = semanticIntent.intent === "profile";
       let previousContext = null;
       let projectResolution = null;
