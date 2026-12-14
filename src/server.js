@@ -4,8 +4,18 @@
 
 const express = require("express");
 const axios = require("axios");
+// Reuse TLS sockets to Deepgram across sequential calls instead of paying a new handshake each time.
+const deepgramHttpsAgent = new https.Agent({
+  keepAlive: true,
+  keepAliveMsecs: 1000,
+  maxSockets: 50,
+  maxFreeSockets: 10,
+  timeout: 30000,
+  scheduling: "lifo"
+});
 const FormData = require("form-data");
 const crypto = require("crypto");
+const https = require("https");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -311,7 +321,7 @@ const { handleAudioRequest } = createVoiceHandler({
   buildCallerAudioId, isTopicRecallQuestion, extractAfterTrigger, extractTopicKeywords,
   checkRateLimit, normalizeText, classifyConversationControl, buildConversationGuidance,
   callGeminiSimple, actionExecutor, isAuthorized, callerRequestQueue,
-  audioService, contextService, assistantTools
+  audioService, contextService, assistantTools, deepgramHttpsAgent
 });
 
 // Liveness is intentionally independent of Supabase and safe for frequent platform probes.
