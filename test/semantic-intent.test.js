@@ -72,3 +72,18 @@ test("semantic classifier recognizes a conversational reset without exposing del
     apiKeys: ["test-key"]
   })).intent, "conversation_reset");
 });
+
+test("semantic classifier extracts structured response preferences", async () => {
+  const { tools } = makeAssistantTools({
+    intent: "preference_update",
+    confidence: 0.93,
+    preferences: { responseStyle: "concise", tone: "friendly", followUp: null, initiative: "off" }
+  });
+  const result = await tools.classifySemanticIntent({
+    text: "מהיום תדבר איתי יותר בגובה העיניים ותגיע ישר לנקודה, בלי ליזום נושאים",
+    apiKeys: ["test-key"]
+  });
+  assert.deepEqual(result.preferences, {
+    responseStyle: "concise", tone: "friendly", followUp: null, initiative: "off"
+  });
+});
