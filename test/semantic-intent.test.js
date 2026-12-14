@@ -39,7 +39,7 @@ test("semantic intent understands a paraphrased weather request and extracts its
     apiKeys: ["test-key"]
   });
   assert.deepEqual(result, {
-    intent: "weather", confidence: 0.96, city: "ירושלים", name: "", query: ""
+    intent: "weather", confidence: 0.96, city: "ירושלים", name: "", query: "", preferences: null
   });
   assert.equal(calls.length, 1);
   assert.match(calls[0][1].contents[0].parts[0].text, /conversation context, not keywords/i);
