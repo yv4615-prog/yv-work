@@ -108,6 +108,7 @@ alter table public.user_tasks enable row level security;
 revoke all on table
   public.conversation_logs, public.banned_users, public.bot_sessions, public.bot_settings,
   public.user_consent, public.language_progress, public.memory_facts, public.telemetry_events,
+  public.user_tasks
 from anon, authenticated;
 grant all privileges on table
   public.conversation_logs, public.banned_users, public.bot_sessions, public.bot_settings,
