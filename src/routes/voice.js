@@ -819,7 +819,7 @@ function createVoiceHandler(deps) {
         }
       }
   
-      if (config.resetTriggers.some((t) => normalizedTranscription.includes(t))) {
+      if (semanticIntent.intent === "conversation_reset") {
         conversationHistory.set(userPhone, {
           history: [],
           timer: null,
