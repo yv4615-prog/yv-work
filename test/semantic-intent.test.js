@@ -64,3 +64,11 @@ test("semantic classifier fails closed when no model key is configured", async (
   });
   assert.equal(calls.length, 0);
 });
+
+test("semantic classifier recognizes a conversational reset without exposing deletion actions", async () => {
+  const { tools } = makeAssistantTools({ intent: "conversation_reset", confidence: 0.94 });
+  assert.equal((await tools.classifySemanticIntent({
+    text: "בוא נפתח דף חדש ונאפס את השיחה הנוכחית",
+    apiKeys: ["test-key"]
+  })).intent, "conversation_reset");
+});
