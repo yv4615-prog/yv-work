@@ -28,10 +28,7 @@ function createContextService({ axios, supabase, safeErrorMeta, rankSemanticMemo
       recentTurns.join("\n")
     ].join("\n");
   
-    const deadline = Date.now() + 2800;
     for (const key of apiKeys.slice(0, 2)) {
-      const remaining = deadline - Date.now();
-      if (remaining < 350) break;
       try {
         const response = await callGeminiSimple(fastModel, {
           contents: [{ role: "user", parts: [{ text: prompt }] }],
@@ -212,7 +209,10 @@ function createAssistantTools(deps) {
       "Current user message:",
       utterance
     ].join("\n");
+    const deadline = Date.now() + 2800;
     for (const key of apiKeys.slice(0, 2)) {
+      const remaining = deadline - Date.now();
+      if (remaining < 350) break;
       try {
         const response = await callGeminiSimple(fastModel, {
           contents: [{ role: "user", parts: [{ text: prompt }] }],
