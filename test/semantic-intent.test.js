@@ -1,0 +1,66 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { createAssistantTools } = require("../src/services/assistant");
+
+function makeAssistantTools(modelReply) {
+  const calls = [];
+  const tools = createAssistantTools({
+    axios: { get: async () => ({ data: {} }), post: async () => ({ data: {} }) },
+    config: {},
+    supabase: {},
+    safeErrorMeta: () => ({ code: "test" }),
+    normalizeText: (value) => String(value || "").toLowerCase().trim(),
+    normalizePhone: (value) => String(value || ""),
+    callGeminiSimple: async (...args) => {
+      calls.push(args);
+      return { data: { candidates: [{ content: { parts: [{ text: JSON.stringify(modelReply) }] } }] } };
+    },
+    generateAndUploadGoogleTts: async () => false,
+    sendYemotFileResponse: async () => {},
+    sendYemotTtsResponse: async () => {},
+    GEMINI_DEFAULT_MODEL: "test",
+    GEMINI_FAST_MODEL: "test-fast",
+    GEMINI_SMART_MODEL: "test-smart",
+    ADMIN_PHONE: "",
+    ADMIN_PASSWORD: "",
+    localBannedUsers: new Set()
+  });
+  return { tools, calls };
+}
+
+test("semantic intent understands a paraphrased weather request and extracts its city", async () => {
+  const { tools, calls } = makeAssistantTools({
+    intent: "weather", confidence: 0.96, city: "ירושלים"
+  });
+  const result = await tools.classifySemanticIntent({
+    text: "כדאי לקחת מטרייה כשאני יוצא מחר בירושלים?",
+    history: [{ role: "user", content: "אני מתכנן לצאת בבוקר" }],
+    apiKeys: ["test-key"]
+  });
+  assert.deepEqual(result, {
+    intent: "weather", confidence: 0.96, city: "ירושלים", name: "", query: ""
+  });
+  assert.equal(calls.length, 1);
+  assert.match(calls[0][1].contents[0].parts[0].text, /conversation context, not keywords/i);
+});
+
+test("semantic classifier rejects low-confidence or unknown intents", async () => {
+  const lowConfidence = makeAssistantTools({ intent: "search", confidence: 0.5 });
+  assert.deepEqual(await lowConfidence.tools.classifySemanticIntent({
+    text: "אולי כדאי לבדוק את זה", apiKeys: ["test-key"]
+  }), { intent: "none", confidence: 0.5 });
+
+  const unknown = makeAssistantTools({ intent: "delete_user_data", confidence: 1 });
+  assert.deepEqual(await unknown.tools.classifySemanticIntent({
+    text: "תמחק את הנתונים", apiKeys: ["test-key"]
+  }), { intent: "none", confidence: 1 });
+});
+
+test("semantic classifier fails closed when no model key is configured", async () => {
+  const { tools, calls } = makeAssistantTools({ intent: "profile", confidence: 1 });
+  assert.deepEqual(await tools.classifySemanticIntent({ text: "מה אתה יודע עלי", apiKeys: [] }), {
+    intent: "none", confidence: 0
+  });
+  assert.equal(calls.length, 0);
+});
