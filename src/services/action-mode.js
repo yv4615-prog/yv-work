@@ -76,8 +76,11 @@ function createActionExecutor({ searchWeb, supabase }) {
   async function findUniqueOpenTask(phone, title) {
     const wanted = normalize(title);
     if (wanted.length < 2) return { error: "invalid_task_title" };
-    const tasks = await supabase.getOpenUserTasks(phone, 20);
-    const matches = tasks.filter((task) => {
+    const result = typeof supabase.getOpenUserTasksDetailed === "function"
+      ? await supabase.getOpenUserTasksDetailed(phone, 20)
+      : { status: "ok", tasks: await supabase.getOpenUserTasks(phone, 20) };
+    if (result.status !== "ok") return { error: "task_store_unavailable" };
+    const matches = result.tasks.filter((task) => {
       const candidate = normalize(task.title);
       return candidate === wanted || candidate.includes(wanted) || wanted.includes(candidate);
     });
