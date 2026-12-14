@@ -8,7 +8,7 @@ function inspectAudioBuffer(buffer) {
   const signature = buffer.toString("ascii", 0, 4);
   if (signature === "fLaC") return { container: "flac", contentType: "audio/flac" };
   if (signature === "OggS") return { container: "ogg", contentType: "audio/ogg" };
-  if (signature === "ID3" || (buffer[0] === 0xff && (buffer[1] & 0xe0) === 0xe0)) {
+  if (buffer.toString("ascii", 0, 3) === "ID3" || (buffer[0] === 0xff && (buffer[1] & 0xe0) === 0xe0)) {
     return { container: "mp3", contentType: "audio/mpeg" };
   }
   if (signature === "\u001aE\u00df\u00a3") return { container: "webm", contentType: "audio/webm" };
