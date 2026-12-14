@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node src/server.js",
     "test": "node --test",
-    "check": "node --check src/server.js && node --check src/services/media.js && node --check src/services/action-mode.js && node --check src/services/assistant.js && node --check src/routes/voice.js && node --check src/services/action-mode.js &&  node --check src/config/index.js && node --check src/services/supabase.js && node --check src/utils/conversation.js && node --check src/utils/security.js && node --check src/utils/yemot-text.js && node --check src/services/ai/openai-compatible.js && node --check src/services/ai/gemini.js &&   node --check src/utils/runtime.js && node --check src/utils/consent.js"
+    "check": "node --check src/server.js && node --check src/services/media.js && node --check src/services/action-mode.js && node --check src/services/assistant.js && node --check src/routes/voice.js && node --check src/config/index.js && node --check src/services/supabase.js && node --check src/utils/conversation.js && node --check src/utils/security.js && node --check src/utils/yemot-text.js && node --check src/services/ai/openai-compatible.js && node --check src/services/ai/gemini.js &&   node --check src/utils/runtime.js && node --check src/utils/consent.js"
   },
   "engines": {
     "node": ">=24 <25"
