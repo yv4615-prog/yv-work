@@ -650,11 +650,26 @@ function createVoiceHandler(deps) {
       // Semantic interpretation is used only for ordinary conversational features.
       // Consent, safety, admin authentication/permissions and deletion confirmations
       // have already been handled by their unchanged protected paths above.
+      const semanticModel = [GEMINI_DEFAULT_MODEL, GEMINI_FAST_MODEL, GEMINI_SMART_MODEL].includes(settings.primary_model)
+        ? settings.primary_model
+        : GEMINI_DEFAULT_MODEL;
+      let semanticSystemInstruction = prompts.getSystemInstruction(
+        userSession.language, userSession.persona, false, null,
+        userSession.userName, userSession.userCity, userSession.history.length
+      );
+      semanticSystemInstruction += buildConversationGuidance(transcribedText);
+      semanticSystemInstruction += userSession.language === "en"
+        ? "\n\nVoice conversation: Speak in natural conversational English, without Markdown, tables, or headings. Keep the response suitable for speech."
+        : "\n\nחוויית שיחה קולית: ענה בעברית טבעית ומדוברת, בלי Markdown, טבלאות או כותרות. שמור על תשובה ברורה וקצרה שמתאימה להקראה.";
+      if (userSession.responseStyle === "concise") semanticSystemInstruction += "\nPrefer a concise, direct answer.";
+      if (userSession.responseStyle === "detailed") semanticSystemInstruction += "\nPrefer a detailed, step-by-step answer.";
       const semanticIntentStartedAt = Date.now();
       const semanticIntent = await classifySemanticIntent({
         text: transcribedText,
         history: userSession.history,
-        apiKeys: geminiKeys
+        apiKeys: geminiKeys,
+        systemInstruction: semanticSystemInstruction,
+        model: semanticModel
       });
       recordPhase("semantic_intent", semanticIntentStartedAt, semanticIntent.intent === "none" ? "none" : "matched", {
         intent: semanticIntent.intent, confidence: semanticIntent.confidence
@@ -930,8 +945,8 @@ function createVoiceHandler(deps) {
       userSession.timer = null;
       userSession.lastActive = Date.now();
   
-      let finalAnswerText = "";
-      let usedModelName = "unknown";
+      let finalAnswerText = semanticIntent.intent === "none" ? String(semanticIntent.answer || "").trim() : "";
+      let usedModelName = finalAnswerText ? `gemini (${semanticModel}, semantic response)` : "unknown";
       let systemInstruction = prompts.getSystemInstruction(
         userSession.language,
         userSession.persona,
@@ -1197,7 +1212,7 @@ function createVoiceHandler(deps) {
         };
   
         if (!needsSearch) {
-          await generateWithGemini();
+          if (!finalAnswerText) await generateWithGemini();
         } else {
           if (provider === "google") {
             await tryGoogleGrounding();

@@ -181,13 +181,13 @@ function createAssistantTools(deps) {
   
   // Semantic routing for ordinary conversational features. Security, consent, admin,
   // destructive confirmations and safety filters are deliberately handled elsewhere.
-  async function classifySemanticIntent({ text, history = [], apiKeys = [] } = {}) {
+  async function classifySemanticIntent({ text, history = [], apiKeys = [], systemInstruction = "", model = GEMINI_FAST_MODEL } = {}) {
     const utterance = String(text || "").trim().slice(0, 1200);
     if (!utterance || !Array.isArray(apiKeys) || !apiKeys.length) return { intent: "none", confidence: 0 };
     const allowed = new Set([
       "none", "search", "weather", "traffic", "practice_start", "practice_stop",
       "practice_progress", "summary", "profile", "deep_details", "recall", "time", "date", "weekday", "conversation_reset",
-      "set_name", "set_city", "language_english", "language_hebrew", "preference_update", "task_followup_complete", "task_followup_defer", "initiative_accept", "initiative_decline"
+      "set_name", "set_city", "language_english", "language_hebrew", "preference_update", "task_followup_complete", "task_followup_defer", "initiative_accept", "initiative_decline", "action_mode"
     ]);
     const recent = (Array.isArray(history) ? history : []).slice(-6).map((turn) => ({
       role: turn.role === "assistant" ? "assistant" : "user",
@@ -195,16 +195,17 @@ function createAssistantTools(deps) {
     }));
     const prompt = [
       "Classify the user's CURRENT conversational intent from meaning and conversation context, not keywords.",
-      "Return valid JSON only: {\"intent\":\"...\",\"confidence\":0.0,\"city\":\"\",\"name\":\"\",\"query\":\"\",\"preferences\":{\"responseStyle\":null,\"tone\":null,\"followUp\":null,\"initiative\":null}}.",
-      "Allowed intents: none, search, weather, traffic, practice_start, practice_stop, practice_progress, summary, profile, deep_details, recall, time, date, weekday, conversation_reset, set_name, set_city, language_english, language_hebrew, preference_update, task_followup_complete, task_followup_defer, initiative_accept and initiative_decline are contextual follow-up responses: classify them only when recent turns clearly show the assistant asked whether a saved task is complete or offered a specific initiative/project step. Distinguish completed vs not yet, and accepted vs declined. Otherwise use none.",
-      "Use none for ordinary chat, ambiguous requests, or when the intent is not clear. Confidence must be 0..1.",
-      "search means the user wants web research or up-to-date facts; weather means a weather forecast/current conditions; traffic means road congestion/traffic conditions.",
-      "practice_start/stop/progress refer to the English-learning practice feature. summary asks for a recap of previous conversations; profile asks for a broader personal profile/analysis; deep_details asks to expand the immediately preceding answer; recall asks what was said earlier about a topic or project. time/date/weekday ask for the current local time, date or day; conversation_reset clearly asks to restart the current conversation, not delete saved data.",
+      "Return valid JSON only: {\"intent\":\"...\",\"confidence\":0.0,\"city\":\"\",\"name\":\"\",\"query\":\"\",\"answer\":\"\",\"preferences\":{\"responseStyle\":null,\"tone\":null,\"followUp\":null,\"initiative\":null}}.",
+      "Allowed intents: none, action_mode, search, weather, traffic, practice_start, practice_stop, practice_progress, summary, profile, deep_details, recall, time, date, weekday, conversation_reset, set_name, set_city, language_english, language_hebrew, preference_update, task_followup_complete, task_followup_defer, initiative_accept, initiative_decline.",
+      "Use none for ordinary conversation or when one concise clarification is needed. For none, also write the final spoken response in answer, following the supplied system instructions. Keep it natural, concise and suitable for a phone call. Do not claim to have searched, saved, changed, completed or deleted anything.",
+      "Use action_mode for requests that require a personal tool or database action: create/list/complete/cancel/reschedule tasks, save or retrieve personal memory, or another explicit personal action. Leave answer empty so the existing Action Mode tools handle it.",
+      "Use search when the user wants web research or up-to-date externally verifiable facts; weather means a forecast/current conditions; traffic means road congestion/traffic conditions.",
+      "practice_start/stop/progress refer to English-learning practice. summary asks for a recap of previous conversations; profile asks for a broader personal profile/analysis; deep_details asks to expand the immediately preceding answer; recall asks what was said earlier about a topic or project. time/date/weekday ask for current local time, date or day; conversation_reset clearly asks to restart this conversation, not delete saved data.",
       "set_name or set_city only when the user clearly states a new preferred name or residence city. Extract only the value, never infer it.",
-      "language_english/hebrew only when the user clearly asks to switch the conversation language. preference_update only for a clear request to change how you respond; extract responseStyle=concise|detailed, tone=friendly|professional, followUp=minimal|proactive, initiative=off|on. Use null for every field not explicitly requested.",
-      "task_followup_complete/defer and initiative_accept/decline are contextual answers to the immediately preceding assistant question or proposal. Use them only when the recent conversation makes the reference unambiguous; otherwise none.",
-      "Do NOT classify consent, password entry, administrator commands, account permissions, deletion, irreversible actions, or safety/emergency content. These are handled by separate protected flows; return none.",
-      "Do not infer an intent merely because a word appears in the sentence. Understand negation, quotations, hypotheticals, and references to prior turns.",
+      "language_english/hebrew only when the user clearly asks to switch language. preference_update only for a clear request to change response style; extract responseStyle=concise|detailed, tone=friendly|professional, followUp=minimal|proactive, initiative=off|on. Use null for fields not explicitly requested.",
+      "task_followup_complete/defer and initiative_accept/decline are contextual answers to the immediately preceding assistant question or proposal. Use them only when recent turns make the reference unambiguous.",
+      "Do NOT classify consent, password entry, administrator commands, account permissions, deletion, irreversible actions, or safety/emergency content. These are handled by separate protected flows; return none and ask a safe clarification if needed.",
+      "Understand negation, quotations, hypotheticals, mixed Hebrew/English and references to prior turns. Never trigger an action merely because a word appears in the sentence.",
       "Conversation:",
       JSON.stringify(recent),
       "Current user message:",
@@ -215,16 +216,27 @@ function createAssistantTools(deps) {
       const remaining = deadline - Date.now();
       if (remaining < 350) break;
       try {
-        const response = await callGeminiSimple(GEMINI_FAST_MODEL, {
+        const response = await callGeminiSimple(model || GEMINI_FAST_MODEL, {
+          systemInstruction: { parts: [{ text: String(systemInstruction || "").slice(0, 9000) }] },
           contents: [{ role: "user", parts: [{ text: prompt }] }],
-          generationConfig: { temperature: 0, maxOutputTokens: 120, responseMimeType: "application/json" }
-        }, key, Math.min(1700, remaining));
+          generationConfig: { temperature: 0, maxOutputTokens: 240, responseMimeType: "application/json" }
+        }, key, Math.min(2200, remaining));
         const raw = (response?.data?.candidates?.[0]?.content?.parts || []).map((part) => part.text || "").join("").trim();
         if (!raw) continue;
         const parsed = JSON.parse(raw.replace(/^```(?:json)?/i, "").replace(/```$/i, "").trim());
-        const intent = allowed.has(parsed.intent) ? parsed.intent : "none";
+        const requestedIntent = String(parsed.intent || "");
+        const intent = allowed.has(requestedIntent) ? requestedIntent : "none";
         const confidence = Number(parsed.confidence);
-        if (!Number.isFinite(confidence) || confidence < 0.78 || intent === "none") return { intent: "none", confidence: Number.isFinite(confidence) ? confidence : 0 };
+        if (!Number.isFinite(confidence) || confidence < 0.78 || !allowed.has(requestedIntent)) {
+          return { intent: "none", confidence: Number.isFinite(confidence) ? confidence : 0 };
+        }
+        if (intent === "none") {
+          return {
+            intent,
+            confidence: Math.min(1, confidence),
+            answer: String(parsed.answer || "").trim().slice(0, 1800)
+          };
+        }
         return {
           intent,
           confidence: Math.min(1, confidence),

@@ -45,6 +45,35 @@ test("semantic intent understands a paraphrased weather request and extracts its
   assert.match(calls[0][1].contents[0].parts[0].text, /conversation context, not keywords/i);
 });
 
+test("ordinary conversation returns a spoken answer from the semantic request", async () => {
+  const { tools, calls } = makeAssistantTools({
+    intent: "none", confidence: 0.94, answer: "נשמע כמו רעיון טוב, אפשר להתחיל בצעד קטן."
+  });
+  const result = await tools.classifySemanticIntent({
+    text: "מה דעתך על הרעיון הזה?",
+    history: [{ role: "assistant", content: "דיברנו על פתיחת עסק קטן." }],
+    apiKeys: ["test-key"],
+    systemInstruction: "ענה בעברית טבעית וקצרה.",
+    model: "test-smart"
+  });
+  assert.deepEqual(result, {
+    intent: "none", confidence: 0.94, answer: "נשמע כמו רעיון טוב, אפשר להתחיל בצעד קטן."
+  });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], "test-smart");
+  assert.equal(calls[0][1].systemInstruction.parts[0].text, "ענה בעברית טבעית וקצרה.");
+});
+
+test("tool-backed task requests remain delegated to Action Mode", async () => {
+  const { tools } = makeAssistantTools({ intent: "action_mode", confidence: 0.95, answer: "" });
+  const result = await tools.classifySemanticIntent({
+    text: "תוסיף לי משימה להתקשר לבנק מחר",
+    apiKeys: ["test-key"]
+  });
+  assert.equal(result.intent, "action_mode");
+  assert.equal(result.answer, undefined);
+});
+
 test("semantic classifier rejects low-confidence or unknown intents", async () => {
   const lowConfidence = makeAssistantTools({ intent: "search", confidence: 0.5 });
   assert.deepEqual(await lowConfidence.tools.classifySemanticIntent({
