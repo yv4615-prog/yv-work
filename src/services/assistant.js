@@ -187,7 +187,7 @@ function createAssistantTools(deps) {
     const allowed = new Set([
       "none", "search", "weather", "traffic", "practice_start", "practice_stop",
       "practice_progress", "summary", "profile", "deep_details", "recall", "time", "date", "weekday", "conversation_reset",
-      "set_name", "set_city", "language_english", "language_hebrew", "preference_update"
+      "set_name", "set_city", "language_english", "language_hebrew", "preference_update", "task_followup_complete", "task_followup_defer", "initiative_accept", "initiative_decline"
     ]);
     const recent = (Array.isArray(history) ? history : []).slice(-6).map((turn) => ({
       role: turn.role === "assistant" ? "assistant" : "user",
@@ -196,7 +196,7 @@ function createAssistantTools(deps) {
     const prompt = [
       "Classify the user's CURRENT conversational intent from meaning and conversation context, not keywords.",
       "Return valid JSON only: {\"intent\":\"...\",\"confidence\":0.0,\"city\":\"\",\"name\":\"\",\"query\":\"\",\"preferences\":{\"responseStyle\":null,\"tone\":null,\"followUp\":null,\"initiative\":null}}.",
-      "Allowed intents: none, search, weather, traffic, practice_start, practice_stop, practice_progress, summary, profile, deep_details, recall, time, date, weekday, conversation_reset, set_name, set_city, language_english, language_hebrew, preference_update.",
+      "Allowed intents: none, search, weather, traffic, practice_start, practice_stop, practice_progress, summary, profile, deep_details, recall, time, date, weekday, conversation_reset, set_name, set_city, language_english, language_hebrew, preference_update, task_followup_complete, task_followup_defer, initiative_accept and initiative_decline are contextual follow-up responses: classify them only when recent turns clearly show the assistant asked whether a saved task is complete or offered a specific initiative/project step. Distinguish completed vs not yet, and accepted vs declined. Otherwise use none.",
       "Use none for ordinary chat, ambiguous requests, or when the intent is not clear. Confidence must be 0..1.",
       "search means the user wants web research or up-to-date facts; weather means a weather forecast/current conditions; traffic means road congestion/traffic conditions.",
       "practice_start/stop/progress refer to the English-learning practice feature. summary asks for a recap of previous conversations; profile asks for a broader personal profile/analysis; deep_details asks to expand the immediately preceding answer; recall asks what was said earlier about a topic or project. time/date/weekday ask for the current local time, date or day; conversation_reset clearly asks to restart the current conversation, not delete saved data.",
