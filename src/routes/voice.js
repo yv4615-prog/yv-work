@@ -387,6 +387,11 @@ function createVoiceHandler(deps) {
         const sttStart = Date.now();
         try {
           const audioMetadata = inspectAudioBuffer(audioBuffer);
+          if (trace?.meta) Object.assign(trace.meta, {
+            recording_bytes: audioBuffer.byteLength || 0,
+            recording_container: audioMetadata.container,
+            recording_duration_seconds: audioMetadata.durationSeconds || null
+          });
           console.log(`🎧 [Deepgram] שולח אודיו (${audioBuffer.byteLength} bytes, ${audioMetadata.container}, ${audioMetadata.durationSeconds ?? "משך לא ידוע"}s) לתמלול...`);
           if (audioMetadata.container === "unknown") {
             console.warn("⚠️ [Deepgram] כותרת הקובץ אינה מזוהה; נשמר Content-Type הקיים audio/wav");
@@ -416,6 +421,8 @@ function createVoiceHandler(deps) {
             }
           );
           const alternative = dgResponse.data?.results?.channels?.[0]?.alternatives?.[0];
+          const providerAudioDuration = Number(dgResponse.data?.metadata?.duration) || null;
+          if (trace?.meta && providerAudioDuration) trace.meta.recording_duration_seconds = providerAudioDuration;
           transcribedText = (alternative?.transcript || "").trim();
           if (transcribedText) {
             userSession.language = detectSpeechLanguage(alternative, transcribedText);
