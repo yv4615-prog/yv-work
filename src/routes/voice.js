@@ -639,6 +639,14 @@ function createVoiceHandler(deps) {
         return sendYemotTtsResponse(res, "אמור אשר כדי למחוק את כל השיחות והנתונים שלך, או אמור בטל", targetReturnFolder);
       }
   
+      // This read is needed for every full conversational turn. Start it alongside
+      // Gemini's semantic routing so database latency is hidden behind model latency.
+      const memoryFactsStartedAt = Date.now();
+      const memoryFactsPromise = supabase.getMemoryFactsDetailed(userPhone, 20).then(
+        (value) => ({ value }),
+        (error) => ({ error })
+      );
+
       // Semantic interpretation is used only for ordinary conversational features.
       // Consent, safety, admin authentication/permissions and deletion confirmations
       // have already been handled by their unchanged protected paths above.
@@ -838,13 +846,6 @@ function createVoiceHandler(deps) {
       const isProfileRequested = semanticIntent.intent === "profile";
       let previousContext = null;
       let projectResolution = null;
-      // Start the independent facts query while conversation/project context is being fetched.
-      // Wrap the promise immediately so a fast rejection cannot become unhandled before it is awaited.
-      const memoryFactsStartedAt = Date.now();
-      const memoryFactsPromise = supabase.getMemoryFactsDetailed(userPhone, 20).then(
-        (value) => ({ value }),
-        (error) => ({ error })
-      );
   
       if (isRecallRequested) {
         const keywords = extractTopicKeywords(transcribedText);
