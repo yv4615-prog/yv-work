@@ -688,9 +688,26 @@ function createVoiceHandler(deps) {
             (value) => ({ value }), (error) => ({ error })
           )
         : Promise.resolve({ value: { status: "ok", rows: [] } });
+      const latestConversationStartedAt = Date.now();
       const latestConversationPromise = supabase.getLatestConversationForToday(userPhone).then(
         (value) => ({ value }), (error) => ({ error })
       );
+      const getRelatedLookup = async () => {
+        const result = await relatedLookupPromise;
+        recordPhase("related_context_prefetch", relatedLookupStartedAt, result.error ? "error" : (result.value?.status || "ok"), {
+          keyword_count: relatedKeywords.length, rows_count: result.value?.rows?.length || 0
+        });
+        if (result.error) throw result.error;
+        return result.value;
+      };
+      const getLatestConversation = async () => {
+        const result = await latestConversationPromise;
+        recordPhase("latest_context_prefetch", latestConversationStartedAt, result.error ? "error" : "ok", {
+          found: Boolean(result.value)
+        });
+        if (result.error) throw result.error;
+        return result.value;
+      };
 
       const ensureProfileLoaded = async () => {
         if (userSession.checkedSupabaseToday) return;
@@ -891,12 +908,10 @@ function createVoiceHandler(deps) {
   
       if (isRecallRequested) {
         console.log(`🔎 [Topic Recall] זוהתה שאלת היזכרות | ${relatedKeywords.length} מילות נושא סמנטיות`);
-        const [lookupResult, factsLookup] = await Promise.all([
-          relatedLookupPromise,
+        const [lookup, factsLookup] = await Promise.all([
+          getRelatedLookup(),
           supabase.getProjectMemoriesDetailed(userPhone, 30)
         ]);
-        if (lookupResult.error) throw lookupResult.error;
-        const lookup = lookupResult.value;
         projectResolution = resolveProjectReference(transcribedText,
           (factsLookup.rows || []).filter((fact) => fact.category === "projects"));
         const matchedRows = lookup.rows;
@@ -931,9 +946,7 @@ function createVoiceHandler(deps) {
       } else {
         // Both reads were started alongside semantic routing. The latest turn is
         // consumed only when related-memory search has no matches.
-        const lookupResult = await relatedLookupPromise;
-        if (lookupResult.error) throw lookupResult.error;
-        const lookup = lookupResult.value;
+        const lookup = await getRelatedLookup();
         let relatedRows = (lookup.rows || []).slice(0, 4);
         if (!relatedRows.length && lookup.status === "ok" && shouldUseSemanticRecall(transcribedText)) {
           const semanticLookup = await searchSemanticMemories(userPhone, transcribedText, geminiKeys);
@@ -951,9 +964,8 @@ function createVoiceHandler(deps) {
           void supabase.recordTelemetry({ event_type: "memory_lookup", component: "memory", status: "error", details: { operation: "related_context", result: lookup.status } });
           previousContext = { memoryUnavailable: true };
         } else {
-          const latestResult = await latestConversationPromise;
-          if (latestResult.error) throw latestResult.error;
-          if (latestResult.value) previousContext = latestResult.value;
+          const latestResult = await getLatestConversation();
+          if (latestResult) previousContext = latestResult;
         }
       }
   
