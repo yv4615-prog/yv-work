@@ -122,6 +122,8 @@ function createAudioService({ axios, ffmpeg, workDir, sanitizeYemotText, safeErr
     const convertedFilePath = path.join(WORK_DIR, `temp_converted_${fileBaseName}_${uniqueId}.wav`);
     const tempFiles = [convertedFilePath];
     const remoteFileName = `${fileBaseName}.wav`;
+    let uploadStartedAt = null;
+    let uploadConfirmed = false;
   
     const safeText = String(text || "").trim();
     console.log(`🎙️ [Google-TTS] בקשת שמע (${safeText.length} תווים, תיקייה ${targetFolder})`);
@@ -182,8 +184,13 @@ function createAudioService({ axios, ffmpeg, workDir, sanitizeYemotText, safeErr
       trace?.record("wav_concat", Date.now() - concatStartedAt, "ok", { chunks: partWavFiles.length });
   
       const stat = fs.statSync(convertedFilePath);
-      if (trace?.meta) trace.meta.wav_bytes = stat.size;
-      console.log(`📄 [WAV Check] קובץ השמע מוכן | גודל: ${stat.size} bytes`);
+      // PCM s16le, mono, 8 kHz: 16,000 audio bytes per second.
+      const wavDurationSeconds = Math.max(0, Number(((stat.size - 44) / 16000).toFixed(3)));
+      if (trace?.meta) {
+        trace.meta.wav_bytes = stat.size;
+        trace.meta.wav_duration_seconds = wavDurationSeconds;
+      }
+      console.log(`📄 [WAV Check] קובץ השמע מוכן | גודל: ${stat.size} bytes | משך: ${wavDurationSeconds}s`);
       if (!stat.size || stat.size < 44) {
         throw new Error(`Converted WAV is empty or invalid (${stat.size} bytes)`);
       }
@@ -201,31 +208,43 @@ function createAudioService({ axios, ffmpeg, workDir, sanitizeYemotText, safeErr
         path: uploadPath
       }).toString()}`;
   
-      const uploadStartedAt = Date.now();
+      uploadStartedAt = Date.now();
       const uploadRes = await axios.post(uploadUrl, form, {
         headers: form.getHeaders(),
         timeout: 30000,
         maxBodyLength: Infinity,
         maxContentLength: Infinity
       });
-      trace?.record("yemot_upload", Date.now() - uploadStartedAt, "ok", {
-        wav_bytes: stat.size, response_size: Number(uploadRes.data?.size) || null,
-        message_code: uploadRes.data?.messageCode == null ? null : String(uploadRes.data.messageCode)
-      });
-      console.log(`⏱️ [TTS Timing] העלאה לימות: ${Date.now() - uploadStartedAt}ms`);
-      console.log(`📬 [Yemot Upload] התקבלה תגובה | messageCode=${uploadRes.data?.messageCode ?? "n/a"} | size=${uploadRes.data?.size ?? "n/a"}`);
-  
+
       if (uploadRes.data?.messageCode && String(uploadRes.data.messageCode) !== "0") {
         throw new Error(`Yemot upload error ${uploadRes.data.messageCode}: ${uploadRes.data.message || "unknown error"}`);
       }
-  
       if (!uploadRes.data || (!uploadRes.data.path && !uploadRes.data.size)) {
         throw new Error("Yemot did not confirm the uploaded file");
       }
-  
+
+      uploadConfirmed = true;
+      const uploadMs = Date.now() - uploadStartedAt;
+      trace?.record("yemot_upload", uploadMs, "ok", {
+        wav_bytes: stat.size, wav_duration_seconds: wavDurationSeconds,
+        http_status: uploadRes.status || null,
+        yemot_file_size: Number(uploadRes.data?.size) || null,
+        message_code: uploadRes.data?.messageCode == null ? null : String(uploadRes.data.messageCode)
+      });
+      console.log(`⏱️ [TTS Timing] העלאה לימות: ${uploadMs}ms`);
+      console.log(`📬 [Yemot Upload] התקבלה תגובה | http=${uploadRes.status || "n/a"} | messageCode=${uploadRes.data?.messageCode ?? "n/a"} | size=${uploadRes.data?.size ?? "n/a"}`);
+
       console.log(`✅ [Google-TTS Done] הועלה בהצלחה (${Date.now() - stepStart}ms סה"כ)`);
       return true;
     } catch (err) {
+      if (uploadStartedAt !== null && !uploadConfirmed) {
+        trace?.record("yemot_upload", Date.now() - uploadStartedAt, "error", {
+          wav_bytes: trace?.meta?.wav_bytes || null,
+          http_status: err?.response?.status || null,
+          yemot_message_code: err?.response?.data?.messageCode == null ? null : String(err.response.data.messageCode),
+          code: err?.code || null
+        });
+      }
       trace?.record("tts_failure", Date.now() - stepStart, "error", {
         http_status: err?.response?.status || null, code: err?.code || null, name: err?.name || "Error"
       });
