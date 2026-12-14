@@ -372,7 +372,7 @@ async function setSetting(key, value) {
 
 // ---------- משימות אישיות ומעקב יזום (מבודדות לפי מספר טלפון) ----------
 async function createUserTask(phone, title, dueAt = null) {
-  const cleanTitle = String(title || "").replace(/\\s+/g, " ").trim().slice(0, 240);
+  const cleanTitle = String(title || "").replace(/\s+/g, " ").trim().slice(0, 240);
   if (!ENABLED || !phone || cleanTitle.length < 3) return null;
   try {
     const response = await http.post("/user_tasks", {
@@ -384,16 +384,25 @@ async function createUserTask(phone, title, dueAt = null) {
   } catch (err) { console.warn("⚠️ [Task create]", safeErrorMeta(err)); return null; }
 }
 
-async function getOpenUserTasks(phone, limit = 10) {
-  if (!ENABLED || !phone) return [];
+async function getOpenUserTasksDetailed(phone, limit = 10) {
+  if (!ENABLED) return { status: "unavailable", tasks: [] };
+  if (!phone) return { status: "invalid_request", tasks: [] };
   try {
     const response = await http.get("/user_tasks", { params: {
       phone: `eq.${phone}`, status: "eq.open",
       select: "id,title,due_at,follow_up_after,last_prompted_at,created_at",
       order: "created_at.asc", limit: Math.min(Math.max(Number(limit) || 10, 1), 20)
     }});
-    return Array.isArray(response.data) ? response.data : [];
-  } catch (err) { console.warn("⚠️ [Task list]", safeErrorMeta(err)); return []; }
+    return { status: "ok", tasks: Array.isArray(response.data) ? response.data : [] };
+  } catch (err) {
+    console.warn("⚠️ [Task list]", safeErrorMeta(err));
+    return { status: "error", tasks: [] };
+  }
+}
+
+async function getOpenUserTasks(phone, limit = 10) {
+  const result = await getOpenUserTasksDetailed(phone, limit);
+  return result.status === "ok" ? result.tasks : [];
 }
 
 async function completeUserTask(phone, taskId) {
@@ -807,6 +816,7 @@ module.exports = {
   telemetrySummary,
   createUserTask,
   getOpenUserTasks,
+  getOpenUserTasksDetailed,
   completeUserTask,
   markTaskPrompted,
   updateUserTask,
