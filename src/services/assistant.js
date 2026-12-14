@@ -214,7 +214,7 @@ function createAssistantTools(deps) {
       const remaining = deadline - Date.now();
       if (remaining < 350) break;
       try {
-        const response = await callGeminiSimple(fastModel, {
+        const response = await callGeminiSimple(GEMINI_FAST_MODEL, {
           contents: [{ role: "user", parts: [{ text: prompt }] }],
           generationConfig: { temperature: 0, maxOutputTokens: 120, responseMimeType: "application/json" }
         }, key, Math.min(1700, remaining));
