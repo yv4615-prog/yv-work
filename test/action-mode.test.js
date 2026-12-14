@@ -67,3 +67,31 @@ test("ambiguous task completion never updates a task", async () => {
   assert.deepEqual(result, { ok: false, error: "ambiguous_task" });
   assert.equal(calls.length, 0);
 });
+
+test("task cancellation updates only the unique matching open task", async () => {
+  const calls = [];
+  const executor = createActionExecutor({ supabase: {
+    getOpenUserTasks: async () => [{ id: "task-9", title: "לשלוח מסמך" }],
+    cancelUserTask: async (...args) => { calls.push(args); return true; }
+  } });
+  const result = await executor.execute("cancel_user_task", { title: "לשלוח מסמך" }, {
+    phone: "972500000000", userText: "עזוב את המשימה של שליחת המסמך", modelAuthorized: true
+  });
+  assert.deepEqual(result, { ok: true, cancelled: "לשלוח מסמך" });
+  assert.deepEqual(calls, [["972500000000", "task-9"]]);
+});
+
+test("task rescheduling validates the new date before updating", async () => {
+  const calls = [];
+  const executor = createActionExecutor({ supabase: {
+    getOpenUserTasks: async () => [{ id: "task-10", title: "לחדש רישיון" }],
+    updateUserTask: async (...args) => { calls.push(args); return true; }
+  } });
+  const result = await executor.execute("reschedule_user_task", {
+    title: "לחדש רישיון", due_at: "2027-01-10T08:00:00.000Z"
+  }, { phone: "972500000000", userText: "תזיז את המשימה למועד אחר", modelAuthorized: true });
+  assert.deepEqual(result, {
+    ok: true, updated: "לחדש רישיון", due_at: "2027-01-10T08:00:00.000Z"
+  });
+  assert.deepEqual(calls, [["972500000000", "task-10", "2027-01-10T08:00:00.000Z"]]);
+});
