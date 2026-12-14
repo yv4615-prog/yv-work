@@ -4,6 +4,7 @@
 
 const express = require("express");
 const axios = require("axios");
+const https = require("https");
 // Reuse TLS sockets to Deepgram across sequential calls instead of paying a new handshake each time.
 const deepgramHttpsAgent = new https.Agent({
   keepAlive: true,
@@ -15,7 +16,6 @@ const deepgramHttpsAgent = new https.Agent({
 });
 const FormData = require("form-data");
 const crypto = require("crypto");
-const https = require("https");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
