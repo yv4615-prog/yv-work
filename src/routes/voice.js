@@ -777,8 +777,7 @@ function createVoiceHandler(deps) {
       }
   
       // ---- שעה, תאריך ויום: מחושבים בשרת לפי שעון ישראל, בלי לקרוא למודל ----
-      const shortQuestion = normalizedTranscription.split(" ").filter(Boolean).length <= 5;
-      if (shortQuestion && containsAnyPhrase(normalizedTranscription, ["מה השעה", "כמה השעה", "מה הזמן", "מה השעה עכשיו", "כמה השעה עכשיו"])) {
+      if (semanticIntent.intent === "time") {
         return sendYemotTtsResponse(res, spokenTimeNow(), targetReturnFolder);
       }
       if (semanticIntent.intent === "date") {
@@ -790,8 +789,7 @@ function createVoiceHandler(deps) {
   
       // ---- מזג אוויר לפי העיר השמורה, או עיר שנאמרה באותה בקשה ----
       if (semanticIntent.intent === "weather") {
-        const cityMatch = normalizedTranscription.match(/(?:מזג (?:ה)?אוויר|מזג אויר) ב(.+)$/);
-        const city = (cityMatch && cityMatch[1].replace(/ (היום|עכשיו|עכשו|כרגע)$/, "").trim()) || userSession.userCity;
+        const city = semanticIntent.city || userSession.userCity;
         if (!city) {
           return sendYemotTtsResponse(res, "לא יודע באיזו עיר אתה נמצא. אמור אני גר ב ושם העיר, ואז אענה על מזג האוויר", targetReturnFolder);
         }
