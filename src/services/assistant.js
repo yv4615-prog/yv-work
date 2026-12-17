@@ -225,7 +225,7 @@ function createAssistantTools(deps) {
     }));
     const prompt = [
       "Classify the user's CURRENT conversational intent from meaning and conversation context, not keywords.",
-      "Return valid JSON only: {\"intent\":\"...\",\"confidence\":0.0,\"city\":\"\",\"name\":\"\",\"query\":\"\",\"answer\":\"\",\"preferences\":{\"responseStyle\":null,\"tone\":null,\"followUp\":null,\"initiative\":null}}.",
+      "Return valid JSON only: {\"intent\":\"...\",\"confidence\":0.0,\"city\":\"\",\"name\":\"\",\"query\":\"\",\"topic\":\"\",\"answer\":\"\",\"preferences\":{\"responseStyle\":null,\"tone\":null,\"followUp\":null,\"initiative\":null}}.",
       "Allowed intents: none, action_mode, search, weather, traffic, practice_start, practice_topic, practice_stop, practice_progress, summary, profile, deep_details, recall, time, date, weekday, conversation_reset, set_name, set_city, language_english, language_hebrew, preference_update, task_followup_complete, task_followup_defer, initiative_accept, initiative_decline.",
       "Use none for ordinary conversation or when one concise clarification is needed. For none, also write the final spoken response in answer, following the supplied system instructions. Keep it natural, concise and suitable for a phone call. Do not claim to have searched, saved, changed, completed or deleted anything.",
       "Use action_mode for requests that require a personal tool or database action: create/list/complete/cancel/reschedule tasks, save or retrieve personal memory, or another explicit personal action. Leave answer empty so the existing Action Mode tools handle it.",
