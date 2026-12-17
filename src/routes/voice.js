@@ -854,7 +854,7 @@ function createVoiceHandler(deps) {
           p.lessonIndex = 0; p.exercises = 0; p.recentMistakes = []; p.history = [];
           conversationHistory.set(userPhone, userSession);
           await supabase.saveProgress(userPhone, "en", serializePracticeProgress(p));
-          return respondWithSpeech(res, buildPracticeOpening(p), "en", token, callerAudioId, audioTargetFolder, targetReturnFolder);
+          return respondWithSpeech(res, buildPracticeOpening(p), "he", token, callerAudioId, audioTargetFolder, targetReturnFolder);
         }
         if (semanticIntent.intent === "practice_stop") {
           const p = userSession.practice;
@@ -888,7 +888,7 @@ function createVoiceHandler(deps) {
           p.history = p.history.slice(-8);
           await supabase.saveProgress(userPhone, "en", serializePracticeProgress(p));
           conversationHistory.set(userPhone, userSession);
-          return respondWithSpeech(res, reply, "en", token, callerAudioId, audioTargetFolder, targetReturnFolder);
+          return respondWithSpeech(res, reply, "he", token, callerAudioId, audioTargetFolder, targetReturnFolder);
         } catch (err) {
           console.error("❌ [Practice]", safeErrorMeta(err));
           return sendYemotTtsResponse(res, "לא הצלחתי לעבד את התשובה, נסה שוב", targetReturnFolder);
@@ -908,7 +908,7 @@ function createVoiceHandler(deps) {
         conversationHistory.set(userPhone, userSession);
         const opening = buildPracticeOpening(userSession.practice, Boolean(saved));
         await supabase.saveProgress(userPhone, "en", serializePracticeProgress(userSession.practice));
-        return respondWithSpeech(res, opening, "en", token, callerAudioId, audioTargetFolder, targetReturnFolder);
+        return respondWithSpeech(res, opening, "he", token, callerAudioId, audioTargetFolder, targetReturnFolder);
       }
   
       if (semanticIntent.intent === "practice_progress") {
