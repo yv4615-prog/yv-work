@@ -229,7 +229,7 @@ function createAssistantTools(deps) {
       "Allowed intents: none, action_mode, search, weather, traffic, practice_start, practice_topic, practice_stop, practice_progress, summary, profile, deep_details, recall, time, date, weekday, conversation_reset, set_name, set_city, language_english, language_hebrew, preference_update, task_followup_complete, task_followup_defer, initiative_accept, initiative_decline.",
       "Use none for ordinary conversation or when one concise clarification is needed. For none, also write the final spoken response in answer, following the supplied system instructions. Keep it natural, concise and suitable for a phone call. Do not claim to have searched, saved, changed, completed or deleted anything.",
       "Use action_mode for requests that require a personal tool or database action: create/list/complete/cancel/reschedule tasks, save or retrieve personal memory, or another explicit personal action. Leave answer empty so the existing Action Mode tools handle it.",
-      "Use search when the user wants web research or up-to-date externally verifiable facts; weather means a forecast/current conditions; traffic means road congestion/traffic conditions.",
+      "Use search when the user wants web research or up-to-date externally verifiable facts; weather means a forecast/current conditions; traffic means road congestion/traffic conditions. A request like \"תחפש לי באינטרנט\", \"תבדוק לי ברשת\", \"תמצא לי באינטרנט\" or equivalent clearly activates web search. The user does NOT need to repeat the search instruction in follow-up turns: when a recent conversation established a web search, interpret natural follow-ups about the same subject (for example \"ומה המחיר?\", \"הוא טוב יותר?\", \"מה היתרונות והחסרונות?\", \"ומה חדש?\") as continuing that research and keep search active. Also use search without an explicit search verb when the user asks about a newly released/current/latest product, model, version, announcement, price, availability, comparison or other fact likely to have changed. Resolve the subject from conversation history. Do not turn unrelated small talk into a search.",
       "A general opinion or conversational opener such as Hebrew \"מה אתה אומר על X?\", \"מה דעתך על X?\" or English \"What do you think about X?\" is ordinary conversation: use none, not search. Do not infer a web-search request from a topic, a product/game name, an opinion question, noisy speech recognition, repetition or filler alone. Choose search only when the user clearly asks to search/check online, requests current verifiable facts, or asks a factual lookup/comparison that needs external sources.",
       "For search, create a standalone, precise query for the search engine. Resolve pronouns and short follow-ups using recent conversation context. Preserve exact names, models, locations, dates, versions and constraints. Remove conversational filler, do not add facts the user did not provide, and keep the query in the language most likely to find authoritative sources.",
       "practice_start means begin English lessons; when a topic is named, extract it in topic. practice_topic means an active learner wants to switch to or focus on a named subject such as colors, letters, food, shopping, travel or daily phrases; extract a short topic name in topic. practice_stop/progress mean end or check the course. summary asks for a recap of previous conversations; profile asks for a broader personal profile/analysis; deep_details asks to expand the immediately preceding answer; recall asks what was said earlier about a topic or project. time/date/weekday ask for current local time, date or day; conversation_reset clearly asks to restart this conversation, not delete saved data.",
@@ -376,20 +376,25 @@ function createAssistantTools(deps) {
     const norm = normalizeText(current);
     if (!norm || !Array.isArray(history) || !history.length) return null;
     const followUpPhrases = [
-      "ומה לגבי", "ומה עם", "תבדוק גם", "בדוק גם", "תחפש גם", "חפש גם",
+      "ומה לגבי", "מה לגבי", "ומה עם", "תבדוק גם", "בדוק גם", "תחפש גם", "חפש גם",
       "תשווה ביניהם", "תשווה את", "מה ההבדל ביניהם", "תביא עוד מקורות",
       "מקורות נוספים", "תמשיך לחפש", "תבדוק את זה", "האם זה נכון",
-      "ומה המחיר", "כמה זה עולה", "יש עדכון", "מה השתנה",
-      "what about", "compare them", "any update", "more sources", "is that correct"
+      "ומה המחיר", "כמה זה עולה", "יש עדכון", "מה השתנה", "הוא טוב יותר",
+      "היא טובה יותר", "מה היתרונות", "מה החסרונות", "מי עדיף", "איזה מהם",
+      "תן עוד פרטים", "ספר לי עוד", "ומה חדש", "ואיך הוא", "ומה דעתך",
+      "what about", "compare them", "any update", "more sources", "is that correct",
+      "is it better", "what are the pros", "what are the cons", "which is better",
+      "tell me more", "what changed"
     ];
     if (!followUpPhrases.some((phrase) => norm.includes(normalizeText(phrase)))) return null;
-    const previousUser = [...history].reverse().find((turn) =>
-      turn && turn.role !== "assistant" && String(turn.content || "").trim()
-    );
+    const previousUser = [...history].reverse().find((turn) => {
+      if (!turn || turn.role === "assistant") return false;
+      const previousText = String(turn.content || "").trim();
+      const cue = detectSearchIntent(normalizeText(previousText));
+      return cue && cue.reason === "explicit_request";
+    });
     if (!previousUser) return null;
     const previousText = String(previousUser.content || "").trim();
-    const previousCue = detectSearchIntent(normalizeText(previousText));
-    if (!previousCue || previousCue.reason !== "explicit_request") return null;
     return {
       reason: "contextual_followup",
       query: `בהמשך לחיפוש: ${previousText.slice(0, 180)}. שאלת המשך: ${current.slice(0, 180)}`.slice(0, 380)

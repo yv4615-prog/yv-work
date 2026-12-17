@@ -40,6 +40,31 @@ test("contextual follow-up inherits an explicit previous web search", () => {
   assert.match(result.query, /המחיר/);
 });
 
+test("search follows naturally after an explicit web-search request", () => {
+  const { tools } = makeAssistantTools({ intent: "none", confidence: 0.9 });
+  const history = [
+    { role: "user", content: "תחפש לי באינטרנט מידע על ג'מיני 3 החדש" },
+    { role: "assistant", content: "מצאתי מידע על הדגם החדש." },
+    { role: "user", content: "האם הוא טוב יותר מהגרסה הקודמת?" },
+    { role: "assistant", content: "הנה ההבדלים העיקריים." }
+  ];
+  const result = tools.detectContextualSearchIntent("ומה המחיר שלו?", history);
+  assert.equal(result.reason, "contextual_followup");
+  assert.match(result.query, /ג'מיני 3 החדש/);
+  assert.match(result.query, /המחיר שלו/);
+});
+
+test("current new-product questions are explicitly described as search-worthy", async () => {
+  const { tools, calls } = makeAssistantTools({ intent: "search", confidence: 0.96, query: "Gemini 3 החדש" });
+  const result = await tools.classifySemanticIntent({
+    text: "תגיד איך זה ג'מיני 3 החדש?",
+    apiKeys: ["test-key"]
+  });
+  assert.equal(result.intent, "search");
+  assert.equal(calls.length, 1);
+  assert.match(calls[0][1].contents[0].parts[0].text, /newly released\/current\/latest product/i);
+});
+
 test("contextual follow-up does not trigger without a preceding explicit search", () => {
   const { tools } = makeAssistantTools({ intent: "none", confidence: 0.9 });
   assert.equal(tools.detectContextualSearchIntent("ומה לגבי המחיר?", [
