@@ -231,7 +231,7 @@ function createAssistantTools(deps) {
       "Use action_mode for requests that require a personal tool or database action: create/list/complete/cancel/reschedule tasks, save or retrieve personal memory, or another explicit personal action. Leave answer empty so the existing Action Mode tools handle it.",
       "Use search when the user wants web research or up-to-date externally verifiable facts; weather means a forecast/current conditions; traffic means road congestion/traffic conditions.",
       "For search, create a standalone, precise query for the search engine. Resolve pronouns and short follow-ups using recent conversation context. Preserve exact names, models, locations, dates, versions and constraints. Remove conversational filler, do not add facts the user did not provide, and keep the query in the language most likely to find authoritative sources.",
-      "practice_start/stop/progress refer to English-learning practice. summary asks for a recap of previous conversations; profile asks for a broader personal profile/analysis; deep_details asks to expand the immediately preceding answer; recall asks what was said earlier about a topic or project. time/date/weekday ask for current local time, date or day; conversation_reset clearly asks to restart this conversation, not delete saved data.",
+      "practice_start means begin English lessons; when a topic is named, extract it in topic. practice_topic means an active learner wants to switch to or focus on a named subject such as colors, letters, food, shopping, travel or daily phrases; extract a short topic name in topic. practice_stop/progress mean end or check the course. summary asks for a recap of previous conversations; profile asks for a broader personal profile/analysis; deep_details asks to expand the immediately preceding answer; recall asks what was said earlier about a topic or project. time/date/weekday ask for current local time, date or day; conversation_reset clearly asks to restart this conversation, not delete saved data.",
       "set_name or set_city only when the user clearly states a new preferred name or residence city. Extract only the value, never infer it.",
       "language_english/hebrew only when the user clearly asks to switch language. preference_update only for a clear request to change response style; extract responseStyle=concise|detailed, tone=friendly|professional, followUp=minimal|proactive, initiative=off|on. Use null for fields not explicitly requested.",
       "task_followup_complete/defer and initiative_accept/decline are contextual answers to the immediately preceding assistant question or proposal. Use them only when recent turns make the reference unambiguous.",
@@ -274,7 +274,7 @@ function createAssistantTools(deps) {
           city: intent === "weather" || intent === "set_city" ? String(parsed.city || "").trim().slice(0, 80) : "",
           name: intent === "set_name" ? String(parsed.name || "").trim().slice(0, 60) : "",
           query: intent === "search" ? String(parsed.query || utterance).trim().slice(0, 300) : "",
-          topic: intent === "practice_start" || intent === "practice_topic" ? String(parsed.topic || "").trim().slice(0, 80) : "",
+          ...(intent === "practice_start" || intent === "practice_topic" ? { topic: String(parsed.topic || "").trim().slice(0, 80) } : {}),
           preferences: intent === "preference_update" && parsed.preferences && typeof parsed.preferences === "object" ? {
             responseStyle: ["concise", "detailed"].includes(parsed.preferences.responseStyle) ? parsed.preferences.responseStyle : null,
             tone: ["friendly", "professional"].includes(parsed.preferences.tone) ? parsed.preferences.tone : null,
@@ -583,7 +583,7 @@ function createAssistantTools(deps) {
 
   function resolvePracticeTopic(requestedTopic = "") {
     const raw = String(requestedTopic || "").trim().toLowerCase();
-    if (!raw) return { id: "course", title: "מסלול מלא מהבסיס", lessons: ENGLISH_CURRICULUM[0].lessons };
+    if (!raw) return { id: "course", title: "מסלול מלא מהבסיס", lessons: ENGLISH_CURRICULUM.flatMap((module) => module.lessons.map((lesson) => `${module.title}: ${lesson}`)) };
     const entry = Object.entries(PRACTICE_TOPICS).find(([key]) => raw.includes(key));
     if (entry) return { id: entry[0], ...entry[1] };
     return { id: "custom", title: raw.slice(0, 60), lessons: [
@@ -610,7 +610,7 @@ function createAssistantTools(deps) {
   Teach in tiny steps: say one short English example, explain its Hebrew meaning when useful, then ask the learner to repeat, translate, complete a sentence, or answer a practical question. Wait for the learner before moving on.
   Correct one important mistake at a time. Praise effort briefly, never shame the learner. Adapt difficulty to demonstrated ability.
   The learner MAY choose or change the subject at any time; do not force the old topic.
-  TRANSLATION RULE: identify the language of the actual phrase being translated, not just the words "translate to English". If the phrase is already English and the learner asks to translate it to English, explicitly say briefly in Hebrew that the phrase is already English, then give its Hebrew meaning. Do NOT repeat the English phrase as if it were a Hebrew-to-English translation. If the source phrase is Hebrew, translate it into natural English. If direction is ambiguous, ask one short clarification.
+  TRANSLATION RULE: identify the language of the actual phrase being translated, not just the words "translate to English". If the phrase is already English and the learner asks to translate it to English, explicitly say briefly in Hebrew that the phrase is already English, then give its Hebrew meaning. Do NOT repeat the English phrase as if it were a Hebrew-to-English translation. If the source phrase is Hebrew, translate it into natural English. If the learner says "translate it" or "translate to English" in a separate turn, inspect the immediately preceding user/assistant phrase in conversation history and translate THAT phrase in the requested direction. Never translate the instruction itself. If direction is ambiguous, ask one short clarification.
   For beginner lessons, Hebrew explanations are allowed and preferred for instructions; keep practice examples in clear, natural English. Keep each spoken turn under 55 words.
   Return ONLY JSON: {"reply":"...","level":"Pre-A1, A1, A2, B1 or B2","advance":true or false,"mistakes":[{"said":"...","better":"...","type":"tense or articles or prepositions or word order or vocabulary or pronunciation or agreement or other"}]}`;
   }

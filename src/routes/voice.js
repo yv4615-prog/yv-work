@@ -884,7 +884,8 @@ function createVoiceHandler(deps) {
           p.exercises += 1;
           // המורה מחליט מתי לעבור שיעור, ואם הוא לא עושה זאת אחרי מספר תרגילים, המערכת דוחפת קדימה
           if (result.advance === true || p.exercises >= 4) {
-            if (p.lessonIndex < ENGLISH_LESSONS.length - 1) p.lessonIndex += 1;
+            const lessonCount = resolvePracticeTopic(p.topic || "").lessons.length;
+            if (p.lessonIndex < lessonCount - 1) p.lessonIndex += 1;
             p.exercises = 0;
           }
           const reply = String(result.reply || "Let us continue. Repeat after me. Hello my name is").trim();
@@ -901,11 +902,13 @@ function createVoiceHandler(deps) {
   
       if (semanticIntent.intent === "practice_start") {
         const saved = await supabase.loadProgress(userPhone, "en");
-        const lessonIndex = Math.min(saved?.lesson_index || 0, ENGLISH_LESSONS.length - 1);
+        const practiceTopic = semanticIntent.topic || saved?.mistakes?.__topic || "";
+        const lessonLimit = resolvePracticeTopic(practiceTopic).lessons.length;
+        const lessonIndex = Math.min(saved?.lesson_index || 0, lessonLimit - 1);
         userSession.practice = {
           level: saved?.level || null,
           mistakeCounts: Object.fromEntries(Object.entries(saved?.mistakes || {}).filter(([k, v]) => !k.startsWith("__") && Number(v) > 0)),
-          topic: semanticIntent.topic || saved?.mistakes?.__topic || "",
+          topic: practiceTopic,
           sessions: (saved?.sessions || 0) + 1,
           lessonIndex: semanticIntent.topic ? 0 : lessonIndex,
           exercises: 0,

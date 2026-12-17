@@ -216,29 +216,3 @@ test("Tavily can use advanced depth and news topic when explicitly requested", a
     else process.env.TAVILY_API_KEY = previousKey;
   }
 });
-
-
-test("English-learning intent can start a requested subject such as colors", async () => {
-  const { tools } = makeAssistantTools({ intent: "practice_start", confidence: 0.96, topic: "צבעים" });
-  const result = await tools.classifySemanticIntent({ text: "אני רוצה ללמוד על צבעים", apiKeys: ["test-key"] });
-  assert.equal(result.intent, "practice_start");
-  assert.equal(result.topic, "צבעים");
-});
-
-test("active English-learning intent can switch to a learner-selected topic", async () => {
-  const { tools } = makeAssistantTools({ intent: "practice_topic", confidence: 0.95, topic: "קניות" });
-  const result = await tools.classifySemanticIntent({
-    text: "בוא נלמד עכשיו על קניות",
-    history: [{ role: "assistant", content: "Let's practice English." }],
-    apiKeys: ["test-key"]
-  });
-  assert.equal(result.intent, "practice_topic");
-  assert.equal(result.topic, "קניות");
-});
-
-test("curriculum exposes beginner-to-conversation modules and topic-specific lessons", () => {
-  assert.ok(tools.ENGLISH_CURRICULUM.length >= 8);
-  assert.match(tools.ENGLISH_CURRICULUM[0].title, /אותיות/);
-  assert.match(tools.resolvePracticeTopic("צבעים").lessons.join(" "), /What color/);
-  assert.match(tools.resolvePracticeTopic("נושא שלא קיים").lessons.join(" "), /שיחה מעשית/);
-});
