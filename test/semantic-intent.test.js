@@ -351,7 +351,7 @@ test("English tutor does not count translations or clarifications as practice ex
     topic: "greetings", lessonIndex: 0, level: "Pre-A1", exercises: 1,
     mistakeCounts: {}, recentMistakes: []
   });
-  assert.match(prompt, /exercise=true or false/i);
+  assert.match(prompt, /"exercise":true or false/i);
   assert.match(prompt, /exercise=false for translations, clarification questions and side questions/i);
 });
 
