@@ -83,6 +83,24 @@ test("ordinary conversation returns a spoken answer from the semantic request", 
   assert.equal(calls[0][1].systemInstruction.parts[0].text, "ענה בעברית טבעית וקצרה.");
 });
 
+test("general opinion questions stay in conversation even if Gemini mislabels them as search", async () => {
+  for (const text of ["מה אתה אומר על המשחק GTA?", "מה דעתך על הרעיון הזה?", "What do you think about this game?"]) {
+    const { tools } = makeAssistantTools({ intent: "search", confidence: 0.99, query: text });
+    const result = await tools.classifySemanticIntent({ text, apiKeys: ["test-key"] });
+    assert.equal(result.intent, "none", text);
+    assert.equal(result.answer, "");
+  }
+});
+
+test("clear factual lookup requests remain eligible for web search", async () => {
+  const { tools } = makeAssistantTools({ intent: "search", confidence: 0.96, query: "דרישות המחשב העדכניות ל-GTA 6" });
+  const result = await tools.classifySemanticIntent({
+    text: "מה דרישות המחשב העדכניות ל-GTA 6?",
+    apiKeys: ["test-key"]
+  });
+  assert.equal(result.intent, "search");
+});
+
 test("tool-backed task requests remain delegated to Action Mode", async () => {
   const { tools } = makeAssistantTools({ intent: "action_mode", confidence: 0.95, answer: "" });
   const result = await tools.classifySemanticIntent({

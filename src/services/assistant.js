@@ -230,6 +230,7 @@ function createAssistantTools(deps) {
       "Use none for ordinary conversation or when one concise clarification is needed. For none, also write the final spoken response in answer, following the supplied system instructions. Keep it natural, concise and suitable for a phone call. Do not claim to have searched, saved, changed, completed or deleted anything.",
       "Use action_mode for requests that require a personal tool or database action: create/list/complete/cancel/reschedule tasks, save or retrieve personal memory, or another explicit personal action. Leave answer empty so the existing Action Mode tools handle it.",
       "Use search when the user wants web research or up-to-date externally verifiable facts; weather means a forecast/current conditions; traffic means road congestion/traffic conditions.",
+      "A general opinion or conversational opener such as Hebrew \"מה אתה אומר על X?\", \"מה דעתך על X?\" or English \"What do you think about X?\" is ordinary conversation: use none, not search. Do not infer a web-search request from a topic, a product/game name, an opinion question, noisy speech recognition, repetition or filler alone. Choose search only when the user clearly asks to search/check online, requests current verifiable facts, or asks a factual lookup/comparison that needs external sources.",
       "For search, create a standalone, precise query for the search engine. Resolve pronouns and short follow-ups using recent conversation context. Preserve exact names, models, locations, dates, versions and constraints. Remove conversational filler, do not add facts the user did not provide, and keep the query in the language most likely to find authoritative sources.",
       "practice_start means begin English lessons; when a topic is named, extract it in topic. practice_topic means an active learner wants to switch to or focus on a named subject such as colors, letters, food, shopping, travel or daily phrases; extract a short topic name in topic. practice_stop/progress mean end or check the course. summary asks for a recap of previous conversations; profile asks for a broader personal profile/analysis; deep_details asks to expand the immediately preceding answer; recall asks what was said earlier about a topic or project. time/date/weekday ask for current local time, date or day; conversation_reset clearly asks to restart this conversation, not delete saved data.",
       "set_name or set_city only when the user clearly states a new preferred name or residence city. Extract only the value, never infer it.",
@@ -256,8 +257,11 @@ function createAssistantTools(deps) {
         if (!raw) continue;
         const parsed = JSON.parse(raw.replace(/^```(?:json)?/i, "").replace(/```$/i, "").trim());
         const requestedIntent = String(parsed.intent || "");
-        const intent = allowed.has(requestedIntent) ? requestedIntent : "none";
+        let intent = allowed.has(requestedIntent) ? requestedIntent : "none";
         const confidence = Number(parsed.confidence);
+        const opinionLead = /^(?:תגיד(?: לי)?[,.!]?\s*)?(?:מה דעתך על|מה דעתך לגבי|מה אתה חושב על|מה אתה אומר על|מה אתה אומר לגבי|איך נראה לך|what do you think about|what is your opinion on|what\x27s your opinion on|how do you feel about)/i.test(utterance);
+        const clearResearchRequest = /(?:תחפש|חפש|בדוק באינטרנט|תבדוק באינטרנט|חיפוש באינטרנט|חפש ברשת|תבדוק ברשת|תחקור|תשווה בין|השווה בין|מה המחיר|כמה עולה|מה התאריך|מתי יצא|מה הדרישות|latest|look up|search (?:online|the web)|research|compare|how much does|when was)/i.test(utterance);
+        if (intent === "search" && opinionLead && !clearResearchRequest) intent = "none";
         if (!Number.isFinite(confidence) || confidence < 0.78 || !allowed.has(requestedIntent)) {
           return { intent: "none", confidence: Number.isFinite(confidence) ? confidence : 0 };
         }
