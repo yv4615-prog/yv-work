@@ -845,7 +845,7 @@ function createVoiceHandler(deps) {
 
       // ---- תרגול אנגלית: המורה מנהל את השיעור. התלמיד רק עונה ----
       if (userSession.practice) {
-        if (semanticIntent.intent === "practice_topic" && semanticIntent.topic) {
+        if ((semanticIntent.intent === "practice_topic" || semanticIntent.intent === "practice_start") && semanticIntent.topic) {
           const selected = resolvePracticeTopic(semanticIntent.topic);
           userSession.practice.topic = semanticIntent.topic;
           userSession.practice.lessonIndex = 0;
@@ -858,7 +858,11 @@ function createVoiceHandler(deps) {
             sessions: userSession.practice.sessions,
             lessonIndex: 0
           });
-          return respondWithSpeech(res, `Great choice. Let's learn ${selected.title}. First, listen and repeat. ${selected.lessons[0]}.`, "en", token, callerAudioId, audioTargetFolder, targetReturnFolder);
+          const firstWords = selected.id === "צבעים" || selected.id === "colors" || selected.id === "colour" ? "Red. Blue. Green. Yellow. Black. White."
+            : selected.id === "אותיות" || selected.id === "אלפבית" || selected.id === "alphabet" || selected.id === "letters" ? "A. B. C. D. E."
+            : selected.id === "מספרים" || selected.id === "numbers" ? "One. Two. Three. Four. Five."
+            : "Hello. Please. Thank you. Goodbye.";
+          return respondWithSpeech(res, `Great choice. Let's learn this topic step by step. First, listen and repeat. ${firstWords}`, "en", token, callerAudioId, audioTargetFolder, targetReturnFolder);
         }
         if (semanticIntent.intent === "practice_stop") {
           const p = userSession.practice;
@@ -893,7 +897,8 @@ function createVoiceHandler(deps) {
           p.history = p.history.slice(-8);
           await supabase.saveProgress(userPhone, "en", { level: p.level, mistakes: p.mistakeCounts, sessions: p.sessions, lessonIndex: p.lessonIndex });
           conversationHistory.set(userPhone, userSession);
-          return respondWithSpeech(res, reply, "en", token, callerAudioId, audioTargetFolder, targetReturnFolder);
+          const replyLanguage = /[\\u0590-\\u05FF]/.test(reply) ? "he" : "en";
+          return respondWithSpeech(res, reply, replyLanguage, token, callerAudioId, audioTargetFolder, targetReturnFolder);
         } catch (err) {
           console.error("❌ [Practice]", safeErrorMeta(err));
           return sendYemotTtsResponse(res, "לא הצלחתי לעבד את התשובה, נסה שוב", targetReturnFolder);
@@ -916,11 +921,15 @@ function createVoiceHandler(deps) {
         };
         conversationHistory.set(userPhone, userSession);
         const selectedCourse = resolvePracticeTopic(userSession.practice.topic);
+        const openingWords = selectedCourse.id === "צבעים" || selectedCourse.id === "colors" || selectedCourse.id === "colour" ? "Red. Blue. Green. Yellow."
+          : selectedCourse.id === "אותיות" || selectedCourse.id === "אלפבית" || selectedCourse.id === "alphabet" || selectedCourse.id === "letters" ? "A. B. C. D. E."
+          : selectedCourse.id === "מספרים" || selectedCourse.id === "numbers" ? "One. Two. Three. Four. Five."
+          : "Hello. Please. Thank you. Goodbye.";
         const opening = semanticIntent.topic
-          ? `Welcome. Let's learn ${selectedCourse.title}. Lesson one. ${selectedCourse.lessons[0]}. Listen and repeat.`
+          ? `Welcome. Let's learn this topic step by step. Listen and repeat. ${openingWords}`
           : saved
-            ? `Welcome back. We continue with ${selectedCourse.title}, lesson ${lessonIndex + 1}. Let's practice.`
-            : `Welcome. We will start from the beginning. ${ENGLISH_LESSONS[0]}. Listen and repeat.`;
+            ? `Welcome back. Let's continue your English course. Lesson ${lessonIndex + 1}. Listen and repeat.`
+            : "Welcome. We will start with the English alphabet. Listen and repeat. A. B. C. D. E.";
         await supabase.saveProgress(userPhone, "en", { level: userSession.practice.level, mistakes: { ...userSession.practice.mistakeCounts, __topic: userSession.practice.topic || "" }, sessions: userSession.practice.sessions, lessonIndex: userSession.practice.lessonIndex });
         return respondWithSpeech(res, opening, "en", token, callerAudioId, audioTargetFolder, targetReturnFolder);
       }
