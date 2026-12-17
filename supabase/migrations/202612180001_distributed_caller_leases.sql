@@ -20,7 +20,7 @@ create or replace function public.claim_voice_caller_lease(
   p_lease_seconds integer default 120
 ) returns boolean
 language plpgsql
-security definer
+security invoker
 set search_path = public, pg_temp
 as $$
 declare
@@ -49,7 +49,7 @@ create or replace function public.release_voice_caller_lease(
   p_owner_token text
 ) returns boolean
 language plpgsql
-security definer
+security invoker
 set search_path = public, pg_temp
 as $$
 declare

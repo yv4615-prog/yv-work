@@ -45,26 +45,6 @@ function normalizeForMatch(text) {
 }
 
 
-// Distributed per-caller lease. Enable only after applying the matching SQL migration.
-async function claimCallerLease(phone, ownerToken, leaseSeconds = 120) {
-  if (!ENABLED || !phone || !ownerToken) throw new Error("Distributed caller lock is not configured");
-  const response = await http.post("/rpc/claim_voice_caller_lease", {
-    p_phone: String(phone),
-    p_owner_token: String(ownerToken),
-    p_lease_seconds: Math.min(Math.max(Number(leaseSeconds) || 120, 30), 180)
-  }, { timeout: 5000 });
-  return response.data === true || response.data?.claimed === true || response.data?.[0]?.claimed === true;
-}
-
-async function releaseCallerLease(phone, ownerToken) {
-  if (!ENABLED || !phone || !ownerToken) return false;
-  const response = await http.post("/rpc/release_voice_caller_lease", {
-    p_phone: String(phone),
-    p_owner_token: String(ownerToken)
-  }, { timeout: 5000 });
-  return response.data === true || response.data?.released === true || response.data?.[0]?.released === true;
-}
-
 async function logConversation(phone, question, answer, model, userName = null, userCity = null) {
   if (!ENABLED) {
     console.error("❌ [Supabase logConversation] לא מוגדרים SUPABASE_URL ו/או SUPABASE_SERVICE_ROLE_KEY");
@@ -804,8 +784,6 @@ async function getLatestUserCityForToday(phone) {
 module.exports = {
   isConsentWriteAllowed,
   isConfigured: () => ENABLED,
-  claimCallerLease,
-  releaseCallerLease,
   logConversation,
   isUserBanned,
   banUser,
