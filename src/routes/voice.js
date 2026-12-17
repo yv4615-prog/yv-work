@@ -1,6 +1,6 @@
 "use strict";
 
-const { detectSpeechLanguage } = require("../utils/speech-language");
+const { analyzeSpeechLanguage } = require("../utils/speech-language");
 const { inspectAudioBuffer } = require("../utils/audio-metadata");
 
 // Returns the current hour in Israel time for context-aware greetings.
@@ -424,12 +424,21 @@ function createVoiceHandler(deps) {
           const providerAudioDuration = Number(dgResponse.data?.metadata?.duration) || null;
           if (trace?.meta && providerAudioDuration) trace.meta.recording_duration_seconds = providerAudioDuration;
           transcribedText = (alternative?.transcript || "").trim();
+          let languageDecision = null;
           if (transcribedText) {
-            userSession.language = detectSpeechLanguage(alternative, transcribedText);
+            const lastUserTranscript = [...(userSession.history || [])].reverse().find((item) => item?.role === "user")?.content || "";
+            const lastAssistantReply = [...(userSession.history || [])].reverse().find((item) => item?.role === "assistant")?.content || "";
+            const assistantLanguage = analyzeSpeechLanguage({}, lastAssistantReply, "he").language;
+            const priorLanguage = analyzeSpeechLanguage({}, lastUserTranscript, assistantLanguage).language;
+            languageDecision = analyzeSpeechLanguage(alternative, transcribedText, priorLanguage);
+            userSession.language = languageDecision.language;
           }
           recordPhase("deepgram_primary", sttStart, transcribedText ? "ok" : "empty", {
             audio_bytes: audioBuffer?.byteLength || 0, transcript_chars: transcribedText.length,
             language: userSession.language || "unknown",
+            language_confidence: languageDecision?.confidence || "unknown",
+            language_reason: languageDecision?.reason || "no_transcript",
+            deepgram_languages: languageDecision?.deepgramLanguages || [],
             audio_container: audioMetadata.container, audio_codec: audioMetadata.codec || null,
             audio_duration_seconds: audioMetadata.durationSeconds || null,
             audio_sample_rate_hz: audioMetadata.sampleRateHz || null,
