@@ -359,14 +359,19 @@ async function getSettings() {
 }
 
 async function setSetting(key, value) {
-  if (!ENABLED) return false;
-  await http.post(
-    "/bot_settings",
-    { key, value, updated_at: new Date().toISOString() },
-    { headers: { Prefer: "resolution=merge-duplicates" }, params: { on_conflict: "key" } }
-  );
-  settingsCache = { data: { ...settingsCache.data, [key]: value }, at: Date.now() };
-  return true;
+  if (!ENABLED || !key) return false;
+  try {
+    await http.post(
+      "/bot_settings",
+      { key, value, updated_at: new Date().toISOString() },
+      { headers: { Prefer: "resolution=merge-duplicates" }, params: { on_conflict: "key" }, timeout: 5000 }
+    );
+    settingsCache = { data: { ...settingsCache.data, [key]: value }, at: Date.now() };
+    return true;
+  } catch (err) {
+    console.warn("⚠️ [Supabase setSetting]", safeErrorMeta(err));
+    return false;
+  }
 }
 
 
@@ -724,7 +729,7 @@ async function telemetrySummary(hours = 24) {
       delete item.durations;
     }
     return { enabled: true, events: rows.length, components };
-  } catch (err) { return { enabled: true, error: String(safeErrorMeta(err)).slice(0, 160), events: 0, components: {} }; }
+  } catch (err) { return { enabled: true, error: JSON.stringify(safeErrorMeta(err)).slice(0, 160), events: 0, components: {} }; }
 }
 
 // ---------- התקדמות בתרגול שפה (language_progress) ----------

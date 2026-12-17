@@ -2,7 +2,7 @@
 
 const { analyzeSpeechLanguage } = require("../utils/speech-language");
 const { inspectAudioBuffer } = require("../utils/audio-metadata");
-const { isExplicitAffirmativeConfirmation } = require("../utils/confirmation");
+const { isExplicitAffirmativeConfirmation, hasNegationBeforePhrase } = require("../utils/confirmation");
 
 // Returns the current hour in Israel time for context-aware greetings.
 function israelParts() {
@@ -665,7 +665,7 @@ function createVoiceHandler(deps) {
         }
         return sendYemotTtsResponse(res, "המחיקה בוטלה", targetReturnFolder);
       }
-      if (config.selfDeleteTriggers.some((t) => normalizedTranscription.includes(t))) {
+      if (!hasNegationBeforePhrase(normalizedTranscription, config.selfDeleteTriggers) && config.selfDeleteTriggers.some((t) => normalizedTranscription.includes(t))) {
         userSession.selfDeletePending = Date.now() + 60000;
         return sendYemotTtsResponse(res, "אמור אשר כדי למחוק את כל השיחות והנתונים שלך, או אמור בטל", targetReturnFolder);
       }

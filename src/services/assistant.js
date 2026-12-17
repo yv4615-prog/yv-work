@@ -3,7 +3,7 @@
 const crypto = require("crypto");
 const { createBoundedTtlMap } = require("../utils/runtime");
 const { extractLastFourDigits } = require("../utils/admin-followup");
-const { isExplicitAffirmativeConfirmation } = require("../utils/confirmation");
+const { isExplicitAffirmativeConfirmation, hasNegationBeforePhrase } = require("../utils/confirmation");
 
 function createContextService({ axios, supabase, safeErrorMeta, rankSemanticMemories, callGeminiSimple, fastModel }) {
   // Creates a short topic-only memory, never a replay of the caller's original wording.
@@ -884,7 +884,7 @@ function createAssistantTools(deps) {
   // פקודות מנהל. מחזיר טקסט לתשובה לימות המשיח
   async function handleAdminCommand({ norm, session, keys }) {
     console.log("🛠️ [Admin] התקבלה פקודת מנהל");
-    const has = (...phrases) => phrases.some((p) => fuzzyIncludes(norm, normalizeText(p)));
+    const has = (...phrases) => !hasNegationBeforePhrase(norm, phrases) && phrases.some((p) => fuzzyIncludes(norm, normalizeText(p)));
     const digitsInUtterance = spokenToDigits(norm);
     const recentCallsReply = async (last4) => {
       const rows = await supabase.recentLogsByLast4(last4);

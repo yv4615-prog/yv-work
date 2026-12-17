@@ -18,6 +18,21 @@ const NEGATIVE_TOKENS = new Set([
 
 // Destructive actions accept only a short, unambiguous affirmative utterance.
 // Negation always wins; arbitrary surrounding words make the answer ambiguous.
+function hasNegationBeforePhrase(value, phrases = []) {
+  const normalized = normalizeConfirmation(value);
+  if (!normalized) return false;
+  const negations = new Set(["לא", "אל", "שלא", "בלי", "איני", "אינני", "no", "not", "never", "dont"]);
+  for (const phrase of phrases) {
+    const target = normalizeConfirmation(phrase);
+    if (!target) continue;
+    const index = normalized.indexOf(target);
+    if (index < 0) continue;
+    const prefixTokens = normalized.slice(0, index).trim().split(" ").filter(Boolean);
+    if (prefixTokens.slice(-4).some((token) => negations.has(token))) return true;
+  }
+  return false;
+}
+
 function isExplicitAffirmativeConfirmation(value) {
   const normalized = normalizeConfirmation(value);
   if (!normalized) return false;
@@ -27,4 +42,4 @@ function isExplicitAffirmativeConfirmation(value) {
     tokens.every((token) => AFFIRMATIVE_TOKENS.has(token) || ["אני", "את", "אתה"].includes(token));
 }
 
-module.exports = { normalizeConfirmation, isExplicitAffirmativeConfirmation };
+module.exports = { normalizeConfirmation, hasNegationBeforePhrase, isExplicitAffirmativeConfirmation };
