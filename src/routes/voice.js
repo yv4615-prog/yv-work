@@ -774,7 +774,7 @@ function createVoiceHandler(deps) {
       // Do not treat a question about the current lesson example as a topic switch.
       // The learner must explicitly ask to change topics while a lesson is active.
       if (userSession.practice && semanticIntent.intent === "practice_topic" &&
-          !/^(?:אני רוצה ללמוד על|תלמד אותי על|בוא(?:י)? נעבור ל|נעבור ל|בוא(?:י)? נחליף נושא ל|תחליף(?: לי)? נושא ל|נושא חדש|אני רוצה לעבור ל|teach me about|switch to)(?:\\s|$)/i.test(transcribedText.trim())) {
+          !/^(?:אני רוצה ללמוד על|תלמד אותי על|בוא(?:י)? נעבור ל|נעבור ל|בוא(?:י)? נחליף נושא ל|תחליף(?: לי)? נושא ל|נושא חדש|אני רוצה לעבור ל|teach me about|switch to)(?:\s|$)/i.test(transcribedText.trim())) {
         semanticIntent = { intent: "none", confidence: semanticIntent.confidence, answer: "" };
       }
       let searchFallbackReason = null;

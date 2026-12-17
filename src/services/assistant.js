@@ -500,7 +500,7 @@ function createAssistantTools(deps) {
       if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
         return {
           ...parsed,
-          reply: typeof parsed.reply === "string" && /[\\u0590-\\u05FF]/.test(parsed.reply) ? parsed.reply.trim() : "",
+          reply: typeof parsed.reply === "string" && /[א-ת]/.test(parsed.reply) ? parsed.reply.trim() : "",
           level: typeof parsed.level === "string" ? parsed.level : null,
           advance: parsed.advance === true,
           exercise: parsed.exercise === true,
@@ -518,7 +518,7 @@ function createAssistantTools(deps) {
           if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
             return {
               ...parsed,
-              reply: typeof parsed.reply === "string" && /[\\u0590-\\u05FF]/.test(parsed.reply) ? parsed.reply.trim() : "",
+              reply: typeof parsed.reply === "string" && /[א-ת]/.test(parsed.reply) ? parsed.reply.trim() : "",
               level: typeof parsed.level === "string" ? parsed.level : null,
               advance: parsed.advance === true,
               exercise: parsed.exercise === true,
