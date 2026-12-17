@@ -43,7 +43,7 @@ function createVoiceHandler(deps) {
     fuzzyIncludes, getWeatherText, callPracticeTutor, buildPracticeInstruction, summarizeProgress,
     respondWithSpeech, containsAnyPhrase, spokenTimeNow, spokenDateNow, spokenWeekdayNow,
     buildGreeting, emergencyReply, CONSENT_QUESTION, consentPending, ADMIN_HELP_TEXT, handleAdminCommand,
-    ADMIN_KEYTERMS, adminFails, PRACTICE_WEAKNESS_ADVICE, ENGLISH_LESSONS
+    ADMIN_KEYTERMS, adminFails, PRACTICE_WEAKNESS_ADVICE, ENGLISH_LESSONS, resolvePracticeTopic
   } = assistantTools;
   const {
     generateConversationTopicSummary, saveConversationSemanticMemory, searchSemanticMemories,
@@ -845,10 +845,25 @@ function createVoiceHandler(deps) {
 
       // ---- תרגול אנגלית: המורה מנהל את השיעור. התלמיד רק עונה ----
       if (userSession.practice) {
+        if (semanticIntent.intent === "practice_topic" && semanticIntent.topic) {
+          const selected = resolvePracticeTopic(semanticIntent.topic);
+          userSession.practice.topic = semanticIntent.topic;
+          userSession.practice.lessonIndex = 0;
+          userSession.practice.exercises = 0;
+          userSession.practice.history = [];
+          conversationHistory.set(userPhone, userSession);
+          await supabase.saveProgress(userPhone, "en", {
+            level: userSession.practice.level,
+            mistakes: { ...userSession.practice.mistakeCounts, __topic: userSession.practice.topic },
+            sessions: userSession.practice.sessions,
+            lessonIndex: 0
+          });
+          return respondWithSpeech(res, `Great choice. Let's learn ${selected.title}. First, listen and repeat. ${selected.lessons[0]}.`, "en", token, callerAudioId, audioTargetFolder, targetReturnFolder);
+        }
         if (semanticIntent.intent === "practice_stop") {
           const p = userSession.practice;
           userSession.practice = null;
-          await supabase.saveProgress(userPhone, "en", { level: p.level, mistakes: p.mistakeCounts, sessions: p.sessions, lessonIndex: p.lessonIndex });
+          await supabase.saveProgress(userPhone, "en", { level: p.level, mistakes: { ...p.mistakeCounts, __topic: p.topic || "" }, sessions: p.sessions, lessonIndex: p.lessonIndex });
           conversationHistory.set(userPhone, userSession);
           return sendYemotTtsResponse(res, `התרגול הסתיים. ${summarizeProgress(p.level, p.mistakeCounts)}`, targetReturnFolder);
         }
@@ -889,24 +904,32 @@ function createVoiceHandler(deps) {
         const lessonIndex = Math.min(saved?.lesson_index || 0, ENGLISH_LESSONS.length - 1);
         userSession.practice = {
           level: saved?.level || null,
-          mistakeCounts: { ...(saved?.mistakes || {}) },
+          mistakeCounts: Object.fromEntries(Object.entries(saved?.mistakes || {}).filter(([k, v]) => !k.startsWith("__") && Number(v) > 0)),
+          topic: semanticIntent.topic || saved?.mistakes?.__topic || "",
           sessions: (saved?.sessions || 0) + 1,
-          lessonIndex,
+          lessonIndex: semanticIntent.topic ? 0 : lessonIndex,
           exercises: 0,
           history: []
         };
         conversationHistory.set(userPhone, userSession);
-        const opening = saved
-          ? `Welcome back. We continue with lesson ${lessonIndex + 1}. Let us start. Repeat after me. Hello my name is`
-          : "Welcome. Lesson one. Introduce yourself. Repeat after me. Hello my name is";
-        await supabase.saveProgress(userPhone, "en", { level: userSession.practice.level, mistakes: userSession.practice.mistakeCounts, sessions: userSession.practice.sessions, lessonIndex });
+        const selectedCourse = resolvePracticeTopic(userSession.practice.topic);
+        const opening = semanticIntent.topic
+          ? `Welcome. Let's learn ${selectedCourse.title}. Lesson one. ${selectedCourse.lessons[0]}. Listen and repeat.`
+          : saved
+            ? `Welcome back. We continue with ${selectedCourse.title}, lesson ${lessonIndex + 1}. Let's practice.`
+            : `Welcome. We will start from the beginning. ${ENGLISH_LESSONS[0]}. Listen and repeat.`;
+        await supabase.saveProgress(userPhone, "en", { level: userSession.practice.level, mistakes: { ...userSession.practice.mistakeCounts, __topic: userSession.practice.topic || "" }, sessions: userSession.practice.sessions, lessonIndex: userSession.practice.lessonIndex });
         return respondWithSpeech(res, opening, "en", token, callerAudioId, audioTargetFolder, targetReturnFolder);
       }
   
       if (semanticIntent.intent === "practice_progress") {
         const saved = await supabase.loadProgress(userPhone, "en");
         if (!saved) return sendYemotTtsResponse(res, "עוד לא התחלנו תרגול אנגלית. אמור תתרגל איתי אנגלית", targetReturnFolder);
-        const lessonName = ENGLISH_LESSONS[saved.lesson_index || 0] || "";
+        const savedTopic = saved.mistakes?.__topic || "";
+        const selectedTopic = resolvePracticeTopic(savedTopic);
+        const lessonName = savedTopic
+          ? `${selectedTopic.title}: ${selectedTopic.lessons[saved.lesson_index || 0] || selectedTopic.lessons[0]}`
+          : ENGLISH_LESSONS[saved.lesson_index || 0] || "";
         return sendYemotTtsResponse(res, `אתה בשיעור ${(saved.lesson_index || 0) + 1}, ${lessonName}. ${summarizeProgress(saved.level, saved.mistakes || {})}`, targetReturnFolder);
       }
   

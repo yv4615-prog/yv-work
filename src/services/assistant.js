@@ -215,7 +215,7 @@ function createAssistantTools(deps) {
     const utterance = String(text || "").trim().slice(0, 1200);
     if (!utterance || !Array.isArray(apiKeys) || !apiKeys.length) return { intent: "none", confidence: 0 };
     const allowed = new Set([
-      "none", "search", "weather", "traffic", "practice_start", "practice_stop",
+      "none", "search", "weather", "traffic", "practice_start", "practice_topic", "practice_stop",
       "practice_progress", "summary", "profile", "deep_details", "recall", "time", "date", "weekday", "conversation_reset",
       "set_name", "set_city", "language_english", "language_hebrew", "preference_update", "task_followup_complete", "task_followup_defer", "initiative_accept", "initiative_decline", "action_mode"
     ]);
@@ -226,7 +226,7 @@ function createAssistantTools(deps) {
     const prompt = [
       "Classify the user's CURRENT conversational intent from meaning and conversation context, not keywords.",
       "Return valid JSON only: {\"intent\":\"...\",\"confidence\":0.0,\"city\":\"\",\"name\":\"\",\"query\":\"\",\"answer\":\"\",\"preferences\":{\"responseStyle\":null,\"tone\":null,\"followUp\":null,\"initiative\":null}}.",
-      "Allowed intents: none, action_mode, search, weather, traffic, practice_start, practice_stop, practice_progress, summary, profile, deep_details, recall, time, date, weekday, conversation_reset, set_name, set_city, language_english, language_hebrew, preference_update, task_followup_complete, task_followup_defer, initiative_accept, initiative_decline.",
+      "Allowed intents: none, action_mode, search, weather, traffic, practice_start, practice_topic, practice_stop, practice_progress, summary, profile, deep_details, recall, time, date, weekday, conversation_reset, set_name, set_city, language_english, language_hebrew, preference_update, task_followup_complete, task_followup_defer, initiative_accept, initiative_decline.",
       "Use none for ordinary conversation or when one concise clarification is needed. For none, also write the final spoken response in answer, following the supplied system instructions. Keep it natural, concise and suitable for a phone call. Do not claim to have searched, saved, changed, completed or deleted anything.",
       "Use action_mode for requests that require a personal tool or database action: create/list/complete/cancel/reschedule tasks, save or retrieve personal memory, or another explicit personal action. Leave answer empty so the existing Action Mode tools handle it.",
       "Use search when the user wants web research or up-to-date externally verifiable facts; weather means a forecast/current conditions; traffic means road congestion/traffic conditions.",
@@ -274,6 +274,7 @@ function createAssistantTools(deps) {
           city: intent === "weather" || intent === "set_city" ? String(parsed.city || "").trim().slice(0, 80) : "",
           name: intent === "set_name" ? String(parsed.name || "").trim().slice(0, 60) : "",
           query: intent === "search" ? String(parsed.query || utterance).trim().slice(0, 300) : "",
+          topic: intent === "practice_start" || intent === "practice_topic" ? String(parsed.topic || "").trim().slice(0, 80) : "",
           preferences: intent === "preference_update" && parsed.preferences && typeof parsed.preferences === "object" ? {
             responseStyle: ["concise", "detailed"].includes(parsed.preferences.responseStyle) ? parsed.preferences.responseStyle : null,
             tone: ["friendly", "professional"].includes(parsed.preferences.tone) ? parsed.preferences.tone : null,
@@ -496,47 +497,128 @@ function createAssistantTools(deps) {
     }
   }
   
-  const ENGLISH_LESSONS = [
-    "greetings and introducing yourself: my name is, I am from",
-    "numbers and telling the time",
-    "present simple for daily routines: I wake up at seven",
-    "present simple questions and negatives: do you, does she, I do not",
-    "there is and there are: describing a room",
-    "food and ordering in a restaurant: I would like, can I have",
-    "past simple with regular verbs: I walked, I played",
-    "past simple with irregular verbs: I went, I saw, I ate",
-    "directions and places: next to, opposite, turn left",
-    "future with going to: I am going to travel",
-    "comparatives and superlatives: bigger than, the best",
-    "present perfect: I have been to, I have never",
-    "phone conversations: can I speak to, hold on please"
+  // תוכנית לימודים מדורגת: מתחילים מאפס, ובהמשך עוברים לשפה שימושית ולשיחה.
+  const ENGLISH_CURRICULUM = [
+    { id: "alphabet", title: "אותיות האלפבית", level: "Pre-A1", lessons: [
+      "אותיות A עד M: זיהוי שם האות והגייתה, הבחנה בין אות גדולה לקטנה",
+      "אותיות N עד Z: זיהוי, הגייה ואיות השם הפרטי",
+      "צלילי אותיות בסיסיים וצירופים נפוצים: sh, ch, th, ee, oo",
+      "קריאת מילים קצרות ואיות מילים ששומעים"
+    ]},
+    { id: "first-words", title: "מילים ראשונות", level: "Pre-A1", lessons: [
+      "ברכות ומילות נימוס: hello, goodbye, please, thank you",
+      "מספרים, גיל ומספרי טלפון",
+      "צבעים: red, blue, green, yellow, black, white ועוד",
+      "ימים, חודשים ומזג אוויר",
+      "משפחה ואנשים: mother, father, friend, child",
+      "חפצים בבית ובסביבה"
+    ]},
+    { id: "basic-sentences", title: "בניית משפטים", level: "A1", lessons: [
+      "כינויי גוף והפועל to be: I am, you are, she is",
+      "הצגה עצמית: My name is, I live in, I am from",
+      "משפטי תיאור עם צבעים, מספרים ושמות עצם",
+      "שאלות בסיסיות: what, where, who, how",
+      "שלילה ותשובות קצרות: I do not, I am not, yes and no"
+    ]},
+    { id: "daily-life", title: "משפטים יומיומיים", level: "A1", lessons: [
+      "שגרת יום: I wake up, I go to work, I come home",
+      "בקשות ונימוס: Can you help me, please",
+      "שעה, תאריך ותיאום פגישה",
+      "תחושות וצרכים: I am tired, I need help, I would like",
+      "שיחה קצרה והבנת שאלות נפוצות"
+    ]},
+    { id: "shopping", title: "קניות וכסף", level: "A1-A2", lessons: [
+      "מחירים ומספרים בחנות",
+      "מידות, צבעים ובחירת מוצר",
+      "בקשת עזרה והשוואת מוצרים",
+      "תשלום, עודף וקבלה"
+    ]},
+    { id: "restaurant", title: "אוכל ומסעדה", level: "A1-A2", lessons: [
+      "שמות מאכלים ומשקאות",
+      "הזמנה: I would like, Can I have",
+      "שאלות על תפריט, מחיר ומרכיבים",
+      "בקשה לשינוי בהזמנה וחשבון"
+    ]},
+    { id: "travel", title: "דרך, תחבורה ונסיעות", level: "A2", lessons: [
+      "מקומות בעיר ובקשת הכוונה",
+      "תחבורה ציבורית, מוניות וכרטיסים",
+      "מלון, הזמנה וצ'ק אין",
+      "שדה תעופה, דרכון ומטען"
+    ]},
+    { id: "conversation", title: "שיחה יומיומית", level: "A2", lessons: [
+      "פתיחת שיחה ושאלות המשך",
+      "תחביבים, עבודה ומשפחה",
+      "הבעת דעה והסכמה או אי הסכמה",
+      "שיחת טלפון והשארת הודעה"
+    ]},
+    { id: "grammar", title: "דקדוק והרחבה", level: "A2-B1", lessons: [
+      "הווה פשוט ושאלות עם do ו does",
+      "הווה ממושך: I am working",
+      "עבר פשוט: פעלים רגילים וחריגים",
+      "עתיד: will ו going to",
+      "מילות יחס, תארים והשוואות",
+      "חיבור משפטים וסיפור קצר"
+    ]}
   ];
-  
-  // המורה מנהל את השיעור: הוא נותן את התרגיל הבא בעצמו, והתלמיד לא בוחר נושא
-  function buildPracticeInstruction(practice) {
-    const lessonNumber = practice.lessonIndex + 1;
-    const lesson = ENGLISH_LESSONS[practice.lessonIndex] || "free conversation practice at the student level";
-    const weak = Object.entries(practice.mistakeCounts)
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 3)
-      .map(([type]) => PRACTICE_WEAKNESS_ADVICE[type] || type)
-      .join(", ") || "none yet";
-    return `You are an English teacher who RUNS the lesson on a phone call. The student does not choose the topic, you do.
-  Current lesson ${lessonNumber} of ${ENGLISH_LESSONS.length}: ${lesson}.
-  Student level estimate: ${practice.level || "unknown, estimate it from the answers"}.
-  Weak points to reinforce: ${weak}.
-  Exercises done on this lesson so far: ${practice.exercises}.
-  Each turn:
-  1) Briefly evaluate the student's last answer. If it had a mistake, correct only the most important one in one short sentence.
-  2) Give the NEXT exercise yourself: repeat after me, fill in the blank, translate a short sentence, or answer a question about the lesson topic. Never ask the student what they want to learn.
-  3) If the student changes the subject, politely bring them back to the lesson.
-  4) After about 3 good exercises on this lesson, set advance to true and open the next lesson with a short explanation and the first exercise.
-  Keep the reply under 40 words, simple English, no lists. Use no punctuation except a question mark at the end.
-  Return ONLY JSON: {"reply": "...", "level": "A1 or A2 or B1 or B2 or C1", "advance": true or false, "mistakes": [{"said": "...", "better": "...", "type": "tense or articles or prepositions or word order or vocabulary or pronunciation or agreement or other"}]}`;
+
+  const ENGLISH_LESSONS = ENGLISH_CURRICULUM.flatMap((module) =>
+    module.lessons.map((lesson) => `${module.title}: ${lesson}`)
+  );
+
+  const PRACTICE_TOPICS = {
+    אותיות: { title: "אותיות האלפבית", lessons: ["אותיות A עד M", "אותיות N עד Z", "אותיות גדולות וקטנות", "צלילי אותיות וצירופים", "איות מילים ושמות"] },
+    אלפבית: { title: "אותיות האלפבית", lessons: ["אותיות A עד M", "אותיות N עד Z", "אותיות גדולות וקטנות", "צלילי אותיות וצירופים", "איות מילים ושמות"] },
+    צבעים: { title: "צבעים", lessons: ["שמות הצבעים הבסיסיים", "תיאור חפצים לפי צבע: a red car", "שאלות ותשובות: What color is it", "צבעים בבגדים ובקניות", "תיאור תמונה וסביבה בצבעים"] },
+    מספרים: { title: "מספרים", lessons: ["מספרים מאפס עד עשרים", "עשרות ומאות", "גיל, טלפון ומחירים", "מספרים בתוך שיחה"] },
+    אוכל: { title: "אוכל", lessons: ["מאכלים ומשקאות", "מה אני אוהב לאכול", "הזמנה במסעדה", "בקשות מיוחדות וחשבון"] },
+    קניות: { title: "קניות", lessons: ["מילים בחנות", "מחירים ומידות", "צבעים ומוצרים", "שיחה עם מוכר ותשלום"] },
+    מסעדה: { title: "מסעדה", lessons: ["תפריט ומאכלים", "הזמנה מנומסת", "שאלות למלצר", "בקשת חשבון"] },
+    נסיעות: { title: "נסיעות", lessons: ["מקומות ותחבורה", "בקשת הכוונה", "קניית כרטיס", "מלון ושדה תעופה"] },
+    טיולים: { title: "טיולים", lessons: ["מקומות ותחבורה", "בקשת הכוונה", "קניית כרטיס", "מלון ושדה תעופה"] },
+    משפחה: { title: "משפחה", lessons: ["בני משפחה", "תיאור אנשים", "שאלות על המשפחה", "שיחה על הבית"] },
+    יומיום: { title: "משפטים יומיומיים", lessons: ["ברכות ונימוס", "בקשות וצרכים", "שגרת יום", "שיחת חולין קצרה"] },
+    משפטים: { title: "משפטים יומיומיים", lessons: ["ברכות ונימוס", "בקשות וצרכים", "שגרת יום", "שיחת חולין קצרה"] },
+    שיחה: { title: "שיחה יומיומית", lessons: ["פתיחת שיחה", "שאלות המשך", "הבעת דעה", "שיחת טלפון"] }
+  };
+
+  function resolvePracticeTopic(requestedTopic = "") {
+    const raw = String(requestedTopic || "").trim().toLowerCase();
+    if (!raw) return { id: "course", title: "מסלול מלא מהבסיס", lessons: ENGLISH_CURRICULUM[0].lessons };
+    const entry = Object.entries(PRACTICE_TOPICS).find(([key]) => raw.includes(key));
+    if (entry) return { id: entry[0], ...entry[1] };
+    return { id: "custom", title: raw.slice(0, 60), lessons: [
+      `מילים בסיסיות בנושא ${raw}`,
+      `משפטים קצרים בנושא ${raw}`,
+      `שאלות ותשובות בנושא ${raw}`,
+      `שיחה מעשית בנושא ${raw}`
+    ]};
   }
-  
+
+  // המורה מלמד לפי מסלול, אבל מאפשר לתלמיד לבחור נושא בכל שלב.
+  function buildPracticeInstruction(practice) {
+    const topic = resolvePracticeTopic(practice.topic || "");
+    const lessonNumber = practice.lessonIndex + 1;
+    const lesson = topic.lessons[practice.lessonIndex] || topic.lessons[topic.lessons.length - 1];
+    const weak = Object.entries(practice.mistakeCounts || {})
+      .filter(([type, count]) => !type.startsWith("__") && Number(count) > 0)
+      .sort((a, b) => b[1] - a[1]).slice(0, 3)
+      .map(([type]) => PRACTICE_WEAKNESS_ADVICE[type] || type).join(", ") || "none yet";
+    return `You are a patient, structured English tutor teaching a Hebrew-speaking student by voice.
+  Course: ${topic.title}. Lesson ${lessonNumber} of ${topic.lessons.length}: ${lesson}.
+  Student level: ${practice.level || "unknown; estimate gently"}.
+  Weak points: ${weak}. Exercises in this lesson: ${practice.exercises || 0}.
+  Teach in tiny steps: say one short English example, explain its Hebrew meaning when useful, then ask the learner to repeat, translate, complete a sentence, or answer a practical question. Wait for the learner before moving on.
+  Correct one important mistake at a time. Praise effort briefly, never shame the learner. Adapt difficulty to demonstrated ability.
+  The learner MAY choose or change the subject at any time; do not force the old topic.
+  TRANSLATION RULE: identify the language of the actual phrase being translated, not just the words "translate to English". If the phrase is already English and the learner asks to translate it to English, explicitly say briefly in Hebrew that the phrase is already English, then give its Hebrew meaning. Do NOT repeat the English phrase as if it were a Hebrew-to-English translation. If the source phrase is Hebrew, translate it into natural English. If direction is ambiguous, ask one short clarification.
+  For beginner lessons, Hebrew explanations are allowed and preferred for instructions; keep practice examples in clear, natural English. Keep each spoken turn under 55 words.
+  Return ONLY JSON: {"reply":"...","level":"Pre-A1, A1, A2, B1 or B2","advance":true or false,"mistakes":[{"said":"...","better":"...","type":"tense or articles or prepositions or word order or vocabulary or pronunciation or agreement or other"}]}`;
+  }
+
   function summarizeProgress(level, mistakeCounts) {
-    const top = Object.entries(mistakeCounts).sort((a, b) => b[1] - a[1]).slice(0, 3);
+    const top = Object.entries(mistakeCounts || {})
+      .filter(([type, count]) => !type.startsWith("__") && Number(count) > 0)
+      .sort((a, b) => b[1] - a[1]).slice(0, 3);
     const weak = top.length
       ? `הנקודות שצריך לחזק: ${top.map(([t]) => PRACTICE_WEAKNESS_ADVICE[t] || t).join(", ")}`
       : "עוד אין מספיק נתונים על חולשות";
@@ -810,6 +892,8 @@ function createAssistantTools(deps) {
     adminFails,
     PRACTICE_WEAKNESS_ADVICE,
     ENGLISH_LESSONS,
+    ENGLISH_CURRICULUM,
+    resolvePracticeTopic,
     recentErrors,
     spokenToDigits,
     isAdminLocked,
