@@ -74,13 +74,13 @@ function hasExplicitIntent(toolName, utterance, modelAuthorized = false) {
   // own current utterance. This prevents retrieved pages/history from authorizing writes.
   const writeIntent = {
     remember_user_info: /\\b(?:תזכור|תזכרי|תשמור|שמור לי|תשמור לי|remember|save this|keep this in mind)\\b/.test(text),
-    create_user_task: /(?:תוסיף|תכניס|תרשום|תזכיר לי|שים לי|הוסף|add (?:a )?task|remind me|put .* (?:task|list))/.test(text),
+    create_user_task: /(?:תוסיף|תכניס|תרשומ|תזכיר לי|שים לי|הוספ|add (?:a )?task|remind me|put .* (?:task|list))/.test(text),
     complete_user_task: /(?:סיימתי|השלמתי|בוצע|גמרתי|סיימתי עם|finished|completed|i am done|i've done)/.test(text),
     cancel_user_task: /(?:בטל|תבטל|מחק את המשימה|תוריד מהרשימה|cancel|remove task|delete task)/.test(text),
     reschedule_user_task: /(?:תדחה|תזיז|תשנה.*מועד|תעביר.*מועד|דחה|reschedule|postpone|move .* task)/.test(text)
   };
   if (Object.prototype.hasOwnProperty.call(writeIntent, toolName)) {
-    if (/(?:^|\\s)(?:לא|אל|בלי|אינני|איני|don't|do not|never)(?:\\s|$)/.test(text)) return false;
+    if (/(?:^|\\s)(?:לא|אל|בלי|אינני|איני|no|not|don t|do not|never)(?:\\s|$)/.test(text)) return false;
     return writeIntent[toolName];
   }
   return true;
