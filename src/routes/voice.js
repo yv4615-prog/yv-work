@@ -1746,10 +1746,37 @@ function createVoiceHandler(deps) {
     const queuedAt = Date.now();
     const queuedRequest = callerRequestQueue.run(callerPhone, async () => {
       req.performanceTrace?.record("same_caller_queue_wait", Date.now() - queuedAt, "ok");
+      let distributedLease = false;
+      const leaseEnabled = process.env.DISTRIBUTED_CALLER_LOCKS_ENABLED === "true";
+      const ownerToken = String(req.performanceTrace?.requestId || "");
       try {
+        if (leaseEnabled) {
+          const lockStartedAt = Date.now();
+          distributedLease = await supabase.claimCallerLease(callerPhone, ownerToken, 120);
+          req.performanceTrace?.record("distributed_caller_lock", Date.now() - lockStartedAt, distributedLease ? "ok" : "busy");
+          if (!distributedLease) {
+            return sendYemotTtsResponse(res, "המערכת עדיין מעבדת בקשה קודמת שלך. אנא נסה שוב בעוד רגע", "1");
+          }
+        }
         return await handleAudioRequestCore(req, res);
+      } catch (error) {
+        if (leaseEnabled && !distributedLease) {
+          console.error("❌ [Distributed Lock] לא ניתן לאמת נעילת מתקשר; הבקשה נדחתה בבטחה:", safeErrorMeta(error));
+          if (!res.headersSent) return sendYemotTtsResponse(res, "המערכת אינה זמינה זמנית. אנא נסה שוב בעוד רגע", "1");
+          return;
+        }
+        throw error;
       } finally {
-        await persistCurrentSession(req);
+        try {
+          // Persist caller state before releasing the cross-instance lease.
+          await persistCurrentSession(req);
+        } finally {
+          try {
+            if (distributedLease) await supabase.releaseCallerLease(callerPhone, ownerToken);
+          } catch (releaseError) {
+            console.error("⚠️ [Distributed Lock] שחרור נעילת מתקשר נכשל:", safeErrorMeta(releaseError));
+          }
+        }
       }
     });
   
