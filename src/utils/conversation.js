@@ -73,9 +73,13 @@ function detectExplicitPreferences(input) {
  return updates;
 }
 function greetingFor({hour=new Date().getHours(),name="",returning=false,random=Math.random}={}) {
- const period=hour>=5&&hour<12?"בוקר טוב":hour>=12&&hour<17?"צהריים טובים":hour>=17&&hour<22?"ערב טוב":"לילה טוב",suffix=name?" "+name:"";
- const choices=returning?["היי"+suffix+", מה קורה?","אהלן"+suffix+", מה נשמע?","טוב לשמוע ממך"+suffix+", מה העניינים?","היי"+suffix+", איך הולך?","מה נשמע"+suffix+"?"]:["שלום, נעים להכיר. אני רוני. איך אפשר לעזור?","היי, אני רוני. במה אוכל לעזור?",period+", איך אפשר לעזור לך?"];
- return choices[Math.min(choices.length-1,Math.max(0,Math.floor(random()*choices.length)))];
+ const period=hour>=5&&hour<12?"בוקר טוב":hour>=12&&hour<17?"צהריים טובים":hour>=17&&hour<22?"ערב טוב":"לילה טוב";
+ const suffix=name?" "+String(name).trim():"";
+ const choices=returning
+  ? ["אהלן"+suffix+", מה נשמע?","היי"+suffix+", מה קורה? ",period+suffix+", איך הולך?","מה נשמע"+suffix+"?"]
+  : ["שלום"+suffix+", אני רוני. איך אפשר לעזור?","היי"+suffix+", אני רוני. במה אפשר לעזור? ",period+suffix+". אני רוני. איך אפשר לעזור?"];
+ const index=Math.min(choices.length-1,Math.max(0,Math.floor(random()*choices.length)));
+ return choices[index].trim();
 }
 
 const STOP = new Set(["אתה","את","אני","אנחנו","הוא","היא","זה","זאת","שלי","שלך","מה","איך","למה","מתי","איפה","מי","האם","אפשר","תגיד","תזכיר","לי","היה","היתה","היו","יש","אין","עם","על","של","אם","דיברנו","שיחה","שיחות","קודם","קודמת","הפרויקט","המערכת","הבוט","הזה"]);
