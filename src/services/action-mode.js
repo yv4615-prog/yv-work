@@ -73,14 +73,14 @@ function hasExplicitIntent(toolName, utterance, modelAuthorized = false) {
   // Model-selected write tools still require independent evidence in the caller's
   // own current utterance. This prevents retrieved pages/history from authorizing writes.
   const writeIntent = {
-    remember_user_info: /\\b(?:תזכור|תזכרי|תשמור|שמור לי|תשמור לי|remember|save this|keep this in mind)\\b/.test(text),
-    create_user_task: /(?:תוסיף|תכניס|תרשומ|תזכיר לי|שים לי|הוספ|add (?:a )?task|remind me|put .* (?:task|list))/.test(text),
+    remember_user_info: /(?:תזכור|תזכרי|תשמור|שמור לי|תשמור לי|remember|save this|keep this in mind)/.test(text),
+    create_user_task: /(?:תוסיפ|תכניס|תרשומ|תזכיר לי|שים לי|הוספ|add (?:a )?task|remind me|put .* (?:task|list))/.test(text),
     complete_user_task: /(?:סיימתי|השלמתי|בוצע|גמרתי|סיימתי עם|finished|completed|i am done|i've done)/.test(text),
     cancel_user_task: /(?:בטל|תבטל|מחק את המשימה|תוריד מהרשימה|עזוב את המשימה|תעזוב את המשימה|cancel|remove task|delete task)/.test(text),
     reschedule_user_task: /(?:תדחה|תזיז|תשנה.*מועד|תעביר.*מועד|דחה|reschedule|postpone|move .* task)/.test(text)
   };
   if (Object.prototype.hasOwnProperty.call(writeIntent, toolName)) {
-    if (/(?:^|\\s)(?:לא|אל|בלי|אינני|איני|no|not|don t|do not|never)(?:\\s|$)/.test(text)) return false;
+    if (/(?:^|\s)(?:לא|אל|בלי|אינני|איני|no|not|don t|do not|never)(?:\s|$)/.test(text)) return false;
     return writeIntent[toolName];
   }
   return true;
