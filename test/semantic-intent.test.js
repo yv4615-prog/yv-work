@@ -359,7 +359,23 @@ test("English tutor rejects English-only model replies for a Hebrew-first learne
     key: "test-key", systemInstruction: "Hebrew", history: [], userText: "תגיד הלו"
   });
   assert.equal(result.reply, "");
+  assert.equal(result.level, null);
+  assert.equal(result.exercise, false);
+  assert.equal(result.advance, false);
   assert.equal(result.mistakes.length, 0);
+});
+
+test("English-only tutor output cannot advance a lesson or record valid-looking mistakes", async () => {
+  const { tools } = makeAssistantTools({}, {
+    post: async () => ({ data: { candidates: [{ content: { parts: [{ text: JSON.stringify({
+      reply: "Hello, how are you?", level: "A2", exercise: true, advance: true,
+      mistakes: [{ said: "I goes", better: "I go", type: "agreement" }]
+    }) }] } }] } })
+  });
+  const result = await tools.callPracticeTutor({
+    key: "test-key", systemInstruction: "Hebrew", history: [], userText: "תגיד הלו"
+  });
+  assert.deepEqual(result, { reply: "", level: null, advance: false, exercise: false, mistakes: [] });
 });
 
 test("English tutor does not count translations or clarifications as practice exercises", () => {

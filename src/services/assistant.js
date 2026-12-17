@@ -498,9 +498,15 @@ function createAssistantTools(deps) {
     try {
       const parsed = JSON.parse(candidate);
       if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        const reply = typeof parsed.reply === "string" ? parsed.reply.trim() : "";
+        // If the Hebrew-first response is invalid, discard every learning signal too.
+        // Never count an exercise, correction, or mastery transition the learner did not hear.
+        if (!/[א-ת]/.test(reply)) {
+          return { reply: "", level: null, advance: false, exercise: false, mistakes: [] };
+        }
         return {
           ...parsed,
-          reply: typeof parsed.reply === "string" && /[א-ת]/.test(parsed.reply) ? parsed.reply.trim() : "",
+          reply,
           level: typeof parsed.level === "string" ? parsed.level : null,
           advance: parsed.advance === true,
           exercise: parsed.exercise === true,
@@ -516,15 +522,19 @@ function createAssistantTools(deps) {
         try {
           const parsed = JSON.parse(candidate.slice(first, last + 1));
           if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            const reply = typeof parsed.reply === "string" ? parsed.reply.trim() : "";
+            if (!/[א-ת]/.test(reply)) {
+              return { reply: "", level: null, advance: false, exercise: false, mistakes: [] };
+            }
             return {
               ...parsed,
-              reply: typeof parsed.reply === "string" && /[א-ת]/.test(parsed.reply) ? parsed.reply.trim() : "",
+              reply,
               level: typeof parsed.level === "string" ? parsed.level : null,
               advance: parsed.advance === true,
               exercise: parsed.exercise === true,
               mistakes: Array.isArray(parsed.mistakes)
-            ? parsed.mistakes.filter((item) => item && typeof item === "object" && !Array.isArray(item)).slice(0, 8)
-            : []
+                ? parsed.mistakes.filter((item) => item && typeof item === "object" && !Array.isArray(item)).slice(0, 8)
+                : []
             };
           }
         } catch (_) {}
