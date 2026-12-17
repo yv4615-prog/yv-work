@@ -873,6 +873,14 @@ function createVoiceHandler(deps) {
           await supabase.saveProgress(userPhone, "en", serializePracticeProgress(p));
           return respondWithSpeech(res, buildPracticeOpening(p), "he", token, callerAudioId, audioTargetFolder, targetReturnFolder);
         }
+        if (semanticIntent.intent === "practice_progress") {
+          const p = userSession.practice;
+          const lessonName = getPracticeLessonLabel(p);
+          return sendYemotTtsResponse(res,
+            `אתה בשיעור ${p.lessonIndex + 1}, ${lessonName}. ${summarizeProgress(p.level, p.mistakeCounts)}`,
+            targetReturnFolder
+          );
+        }
         if (semanticIntent.intent === "practice_stop") {
           const p = userSession.practice;
           p.active = false;

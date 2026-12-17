@@ -294,6 +294,8 @@ test("English practice restores selected topic and excludes progress metadata fr
   assert.equal(saved.mistakes.__active, true);
   assert.equal(saved.mistakes.__history.length, 2);
   assert.equal(saved.mistakes.vocabulary, 4);
+  const stopped = tools.serializePracticeProgress({ ...state, active: false });
+  assert.equal(stopped.mistakes.__active, false);
 });
 
 test("English practice advances only after explicit mastery and at least two exercises", () => {
