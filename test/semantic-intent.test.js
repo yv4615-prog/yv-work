@@ -3,10 +3,10 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createAssistantTools, createContextService } = require("../src/services/assistant");
 
-function makeAssistantTools(modelReply) {
+function makeAssistantTools(modelReply, axiosClient = null) {
   const calls = [];
   const tools = createAssistantTools({
-    axios: { get: async () => ({ data: {} }), post: async () => ({ data: {} }) },
+    axios: axiosClient || { get: async () => ({ data: {} }), post: async () => ({ data: {} }) },
     config: {},
     supabase: {},
     safeErrorMeta: () => ({ code: "test" }),
@@ -323,6 +323,36 @@ test("English tutor instructions enforce Hebrew-first teaching and contextual ex
   assert.match(prompt, /Recent corrections to revisit/);
   assert.match(prompt, /every third genuine practice exercise/i);
   assert.match(prompt, /independent mastery/i);
+});
+
+
+test("English tutor maps greeting, close-friend and street topics to practical lessons", () => {
+  const { tools } = makeAssistantTools({ intent: "none", confidence: 0.9 });
+  assert.equal(tools.resolvePracticeTopic("greetings").title, "ברכות והיכרות");
+  assert.equal(tools.resolvePracticeTopic("חבר קרוב").title, "שיחות עם חברים");
+  assert.equal(tools.resolvePracticeTopic("street").title, "שיחות עם אנשים ברחוב");
+});
+
+test("English tutor safely returns an empty Hebrew-fallback response for malformed model output", async () => {
+  const { tools } = makeAssistantTools({}, {
+    post: async () => ({ data: { candidates: [{ content: { parts: [{ text: "not valid json" }] } }] } })
+  });
+  const result = await tools.callPracticeTutor({
+    key: "test-key", systemInstruction: "Hebrew", history: [], userText: "תגיד שלום"
+  });
+  assert.equal(result.reply, "");
+  assert.equal(result.exercise, false);
+  assert.equal(result.advance, false);
+});
+
+test("English tutor does not count translations or clarifications as practice exercises", () => {
+  const { tools } = makeAssistantTools({ intent: "none", confidence: 0.9 });
+  const prompt = tools.buildPracticeInstruction({
+    topic: "greetings", lessonIndex: 0, level: "Pre-A1", exercises: 1,
+    mistakeCounts: {}, recentMistakes: []
+  });
+  assert.match(prompt, /exercise=true or false/i);
+  assert.match(prompt, /exercise=false for translations, clarification questions and side questions/i);
 });
 
 test("English course opening is Hebrew-first", () => {

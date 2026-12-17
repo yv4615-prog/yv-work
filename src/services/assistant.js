@@ -495,15 +495,37 @@ function createAssistantTools(deps) {
     const raw = (response.data?.candidates?.[0]?.content?.parts || []).map((p) => p.text || "").join("").trim();
     const candidate = raw.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
     try {
-      return JSON.parse(candidate);
+      const parsed = JSON.parse(candidate);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return {
+          ...parsed,
+          reply: typeof parsed.reply === "string" ? parsed.reply.trim() : "",
+          level: typeof parsed.level === "string" ? parsed.level : null,
+          advance: parsed.advance === true,
+          exercise: parsed.exercise === true,
+          mistakes: Array.isArray(parsed.mistakes) ? parsed.mistakes : []
+        };
+      }
     } catch (_) {
       const first = candidate.indexOf("{");
       const last = candidate.lastIndexOf("}");
       if (first >= 0 && last > first) {
-        try { return JSON.parse(candidate.slice(first, last + 1)); } catch (_) {}
+        try {
+          const parsed = JSON.parse(candidate.slice(first, last + 1));
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            return {
+              ...parsed,
+              reply: typeof parsed.reply === "string" ? parsed.reply.trim() : "",
+              level: typeof parsed.level === "string" ? parsed.level : null,
+              advance: parsed.advance === true,
+              exercise: parsed.exercise === true,
+              mistakes: Array.isArray(parsed.mistakes) ? parsed.mistakes : []
+            };
+          }
+        } catch (_) {}
       }
-      return { reply: raw, level: null, mistakes: [] };
     }
+    return { reply: "", level: null, advance: false, exercise: false, mistakes: [] };
   }
   
   // תוכנית לימודים מדורגת: מתחילים מאפס, ובהמשך עוברים לשפה שימושית ולשיחה.
@@ -589,8 +611,15 @@ function createAssistantTools(deps) {
     "daily phrases": { title: "משפטים יומיומיים", lessons: ["ברכות ונימוס", "בקשות וצרכים", "שגרת יום"] },
     street: { title: "שיחות עם אנשים ברחוב", lessons: ["ברכה לאדם שפוגשים: Hello ו-Hi", "לשאול מה נשמע: How are you ו-What's up", "שיחה עם חבר קרוב: bro, buddy וביטויים חבריים", "היכרות עם אדם חדש והצגת עצמך", "שיחת רחוב קצרה עם שאלות המשך"] },
     friends: { title: "שיחות עם חברים", lessons: ["ברכות בין חברים", "כינויים חבריים וסלנג נפוץ", "לספר מה חדש", "להציע להיפגש ולתאם תוכניות"] },
+    friend: { title: "שיחות עם חברים", lessons: ["ברכות בין חברים", "כינויים חבריים וסלנג נפוץ", "לספר מה חדש", "להציע להיפגש ולתאם תוכניות"] },
+    greeting: { title: "ברכות והיכרות", lessons: ["Hello ו-Hi: איך אומרים שלום", "How are you ו-What's up: מה נשמע", "ברכה לאדם זר לעומת חבר", "הצגה עצמית ופתיחת שיחה"] },
+    greetings: { title: "ברכות והיכרות", lessons: ["Hello ו-Hi: איך אומרים שלום", "How are you ו-What's up: מה נשמע", "ברכה לאדם זר לעומת חבר", "הצגה עצמית ופתיחת שיחה"] },
+    ברכות: { title: "ברכות והיכרות", lessons: ["Hello ו-Hi: איך אומרים שלום", "How are you ו-What's up: מה נשמע", "ברכה לאדם זר לעומת חבר", "הצגה עצמית ופתיחת שיחה"] },
+    היכרות: { title: "ברכות והיכרות", lessons: ["Hello ו-Hi: איך אומרים שלום", "How are you ו-What's up: מה נשמע", "ברכה לאדם זר לעומת חבר", "הצגה עצמית ופתיחת שיחה"] },
+    שלום: { title: "ברכות והיכרות", lessons: ["Hello ו-Hi: איך אומרים שלום", "How are you ו-What's up: מה נשמע", "ברכה לאדם זר לעומת חבר", "הצגה עצמית ופתיחת שיחה"] },
     רחוב: { title: "שיחות עם אנשים ברחוב", lessons: ["ברכה לאדם שפוגשים: Hello ו-Hi", "לשאול מה נשמע: How are you ו-What's up", "שיחה עם חבר קרוב: bro, buddy וביטויים חבריים", "היכרות עם אדם חדש והצגת עצמך", "שיחת רחוב קצרה עם שאלות המשך"] },
     חברים: { title: "שיחות עם חברים", lessons: ["ברכות בין חברים", "כינויים חבריים וסלנג נפוץ", "לספר מה חדש", "להציע להיפגש ולתאם תוכניות"] },
+    חבר: { title: "שיחות עם חברים", lessons: ["ברכות בין חברים", "כינויים חבריים וסלנג נפוץ", "לספר מה חדש", "להציע להיפגש ולתאם תוכניות"] },
     אותיות: { title: "אותיות האלפבית", lessons: ["אותיות A עד M", "אותיות N עד Z", "אותיות גדולות וקטנות", "צלילי אותיות וצירופים", "איות מילים ושמות"] },
     אלפבית: { title: "אותיות האלפבית", lessons: ["אותיות A עד M", "אותיות N עד Z", "אותיות גדולות וקטנות", "צלילי אותיות וצירופים", "איות מילים ושמות"] },
     צבעים: { title: "צבעים", lessons: ["שמות הצבעים הבסיסיים", "תיאור חפצים לפי צבע: a red car", "שאלות ותשובות: What color is it", "צבעים בבגדים ובקניות", "תיאור תמונה וסביבה בצבעים"] },
@@ -707,7 +736,7 @@ function createAssistantTools(deps) {
   TOPIC FREEDOM: The learner can choose or change topic at any time. Follow their curiosity; do not force the old topic. If a requested topic is unfamiliar, build a practical mini-course around it.
   TRANSLATION: Identify the language of the actual phrase, not just the instruction. If an English phrase is requested "in English", explain in Hebrew that the phrase is already English and give its Hebrew meaning. If Hebrew is the source, translate to natural English and explain usage. For "translate it" in a separate turn, inspect the previous phrase in lesson history. Never translate the instruction itself. Ask one concise clarification if direction is genuinely ambiguous.
   VOICE OUTPUT: Write naturally for speech, not as an essay. Hebrew explanation first; English phrase next; Hebrew meaning/context immediately after. Avoid long lists, tables, Markdown, unexplained grammar terms and English-only openings. Usually 20-65 Hebrew words plus the target English phrase per turn.
-  Return ONLY valid JSON: {"reply":"Hebrew-led spoken teacher response with English examples explained in Hebrew","level":"Pre-A1, A1, A2, B1 or B2","advance":true or false,"mistakes":[{"said":"...","better":"...","type":"tense or articles or prepositions or word order or vocabulary or pronunciation or agreement or other}]}. Set advance=true only after demonstrated independent mastery.`;
+  Return ONLY valid JSON: {"reply":"Hebrew-led spoken teacher response with English examples explained in Hebrew","level":"Pre-A1, A1, A2, B1 or B2","exercise":true or false,"advance":true or false,"mistakes":[{"said":"...","better":"...","type":"tense or articles or prepositions or word order or vocabulary or pronunciation or agreement or other}]}. Set exercise=false for translations, clarification questions and side questions; set exercise=true only when the learner actually attempts the requested learning exercise. Set advance=true only after demonstrated independent mastery.`;
   }
 
   function summarizeProgress(level, mistakeCounts) {

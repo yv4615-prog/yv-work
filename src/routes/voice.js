@@ -898,8 +898,8 @@ function createVoiceHandler(deps) {
               p.recentMistakes = [...(p.recentMistakes || []), { said: String(m.said || "").slice(0, 80), better: String(m.better || "").slice(0, 80), type }].slice(-8);
             }
           }
-          p.exercises += 1;
-          // Advance only after the tutor reports demonstrated mastery; never force progression by turn count.
+          if (result.exercise === true) p.exercises += 1;
+          // Only genuine exercises count toward mastery; clarification and translation turns do not.
           advancePracticeLesson(p, result.advance === true);
           const reply = String(result?.reply || "").trim() || "לא קיבלתי תשובה ברורה, אבל נמשיך יחד. איך אומרים באנגלית: שלום?";
           p.history.push({ role: "user", content: transcribedText }, { role: "assistant", content: reply });
