@@ -216,3 +216,56 @@ test("Tavily can use advanced depth and news topic when explicitly requested", a
     else process.env.TAVILY_API_KEY = previousKey;
   }
 });
+
+
+test("English practice resolves Hebrew and English topic requests into a topic-specific course", () => {
+  const { tools } = makeAssistantTools({ intent: "none", confidence: 0.9 });
+  const colors = tools.resolvePracticeTopic("אני רוצה ללמוד על colors");
+  assert.equal(colors.title, "צבעים");
+  assert.match(colors.lessons[0], /שמות הצבעים/);
+  const shopping = tools.resolvePracticeTopic("shopping");
+  assert.equal(shopping.title, "קניות");
+  assert.ok(shopping.lessons.length >= 3);
+});
+
+test("English practice restores selected topic and excludes progress metadata from mistake counts", () => {
+  const { tools } = makeAssistantTools({ intent: "none", confidence: 0.9 });
+  const state = tools.buildPracticeState({
+    level: "A1", sessions: 3, lesson_index: 2,
+    mistakes: { vocabulary: 4, articles: 1, __topic: "colors", __lesson_exercises: 2,
+      __recent_mistakes: [{ said: "blu", better: "blue", type: "pronunciation" }] }
+  });
+  assert.equal(state.topic, "colors");
+  assert.equal(state.lessonIndex, 2);
+  assert.deepEqual(state.mistakeCounts, { vocabulary: 4, articles: 1 });
+  assert.equal(state.exercises, 2);
+  assert.equal(state.recentMistakes.length, 1);
+  const saved = tools.serializePracticeProgress(state);
+  assert.equal(saved.mistakes.__topic, "colors");
+  assert.equal(saved.mistakes.__lesson_exercises, 2);
+  assert.equal(saved.mistakes.vocabulary, 4);
+});
+
+test("English practice advances only after explicit mastery and at least two exercises", () => {
+  const { tools } = makeAssistantTools({ intent: "none", confidence: 0.9 });
+  const state = tools.buildPracticeState(null, "colors");
+  state.exercises = 1;
+  assert.equal(tools.advancePracticeLesson(state, true), false);
+  state.exercises = 4;
+  assert.equal(tools.advancePracticeLesson(state, false), false);
+  assert.equal(tools.advancePracticeLesson(state, true), true);
+  assert.equal(state.lessonIndex, 1);
+  assert.equal(state.exercises, 0);
+});
+
+test("English tutor instructions enforce contextual translation and spaced review", () => {
+  const { tools } = makeAssistantTools({ intent: "none", confidence: 0.9 });
+  const prompt = tools.buildPracticeInstruction({
+    topic: "colors", lessonIndex: 0, level: "Pre-A1", exercises: 3,
+    mistakeCounts: { vocabulary: 2 },
+    recentMistakes: [{ said: "blu", better: "blue", type: "pronunciation" }]
+  });
+  assert.match(prompt, /phrase is already English/i);
+  assert.match(prompt, /Recent corrections to revisit/);
+  assert.match(prompt, /review question every third exercise/i);
+});

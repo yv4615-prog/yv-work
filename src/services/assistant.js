@@ -606,6 +606,58 @@ function createAssistantTools(deps) {
     ]};
   }
 
+  // Progress metadata is stored in the existing JSON mistakes column; no schema migration is needed.
+  function buildPracticeState(saved, requestedTopic = "") {
+    const requested = String(requestedTopic || saved?.mistakes?.__topic || "").trim();
+    const selected = resolvePracticeTopic(requested);
+    const topic = requested ? (selected.id === "custom" ? selected.title : selected.id) : "";
+    const lessonCount = topic ? selected.lessons.length : ENGLISH_LESSONS.length;
+    const savedIndex = Number(saved?.lesson_index);
+    const lessonIndex = Math.min(Math.max(Number.isInteger(savedIndex) ? savedIndex : 0, 0), Math.max(0, lessonCount - 1));
+    const mistakeCounts = Object.fromEntries(Object.entries(saved?.mistakes || {}).filter(([key, value]) => !key.startsWith("__") && Number(value) > 0));
+    const recentMistakes = Array.isArray(saved?.mistakes?.__recent_mistakes) ? saved.mistakes.__recent_mistakes.slice(-8).map((item) => ({
+      said: String(item?.said || "").slice(0, 80), better: String(item?.better || "").slice(0, 80),
+      type: PRACTICE_WEAKNESS_ADVICE[item?.type] ? item.type : "other"
+    })) : [];
+    return { level: saved?.level || null, mistakeCounts, sessions: Number(saved?.sessions || 0), lessonIndex,
+      exercises: Math.max(0, Number(saved?.mistakes?.__lesson_exercises) || 0), topic, recentMistakes, history: [] };
+  }
+
+  function serializePracticeProgress(practice) {
+    return { level: practice.level || null, mistakes: { ...(practice.mistakeCounts || {}),
+      __topic: String(practice.topic || ""), __lesson_exercises: Math.max(0, Number(practice.exercises) || 0),
+      __recent_mistakes: (Array.isArray(practice.recentMistakes) ? practice.recentMistakes : []).slice(-8)
+    }, sessions: Number(practice.sessions || 0), lessonIndex: Math.max(0, Number(practice.lessonIndex) || 0) };
+  }
+
+  function advancePracticeLesson(practice, shouldAdvance) {
+    if (!shouldAdvance || practice.exercises < 2) return false;
+    const lessonCount = practice.topic ? resolvePracticeTopic(practice.topic).lessons.length : ENGLISH_LESSONS.length;
+    if (practice.lessonIndex >= lessonCount - 1) return false;
+    practice.lessonIndex += 1; practice.exercises = 0; return true;
+  }
+
+  function getPracticeLessonLabel(practice) {
+    if (practice.topic) { const selected = resolvePracticeTopic(practice.topic);
+      return selected.title + ": " + (selected.lessons[practice.lessonIndex] || selected.lessons[0]); }
+    return ENGLISH_LESSONS[practice.lessonIndex] || "";
+  }
+
+  function buildPracticeOpening(practice, returning = false) {
+    if (practice.topic) {
+      const id = resolvePracticeTopic(practice.topic).id;
+      const firstWords = /^(colors|colour|צבעים)$/i.test(id) ? "Red. Blue. Green. Yellow. Black. White."
+        : /^(alphabet|letters|אותיות|אלפבית)$/i.test(id) ? "A. B. C. D. E."
+        : /^(numbers|מספרים)$/i.test(id) ? "One. Two. Three. Four. Five."
+        : /^(shopping|קניות)$/i.test(id) ? "Price. Size. How much?"
+        : /^(food|אוכל|restaurant|מסעדה)$/i.test(id) ? "Water. Bread. Please. Thank you."
+        : "Hello. Please. Thank you. Goodbye.";
+      return "Great choice. Let's learn this topic step by step. Lesson " + (practice.lessonIndex + 1) + ". Listen and repeat. " + firstWords;
+    }
+    return returning ? "Welcome back. We continue with lesson " + (practice.lessonIndex + 1) + ". Listen and repeat. A. B. C. D. E."
+      : "Welcome. We will start with the English alphabet. Listen and repeat. A. B. C. D. E.";
+  }
+
   // המורה מלמד לפי מסלול, אבל מאפשר לתלמיד לבחור נושא בכל שלב.
   function buildPracticeInstruction(practice) {
     const topic = resolvePracticeTopic(practice.topic || "");
@@ -619,12 +671,14 @@ function createAssistantTools(deps) {
   Course: ${topic.title}. Lesson ${lessonNumber} of ${topic.lessons.length}: ${lesson}.
   Student level: ${practice.level || "unknown; estimate gently"}.
   Weak points: ${weak}. Exercises in this lesson: ${practice.exercises || 0}.
+  Recent corrections to revisit: ${(practice.recentMistakes || []).map((item) => item.said + " -> " + item.better).join("; ") || "none yet"}.
   Teach in tiny steps: say one short English example, explain its Hebrew meaning when useful, then ask the learner to repeat, translate, complete a sentence, or answer a practical question. Wait for the learner before moving on.
+  Use a short review question every third exercise and naturally revisit recent corrections in a new sentence. Do not advance until the learner demonstrates the lesson objective; set advance=true only after a successful check or clear mastery. Never advance just because the learner asked for a translation or clarification.
   Correct one important mistake at a time. Praise effort briefly, never shame the learner. Adapt difficulty to demonstrated ability.
   The learner MAY choose or change the subject at any time; do not force the old topic.
   TRANSLATION RULE: identify the language of the actual phrase being translated, not just the words "translate to English". If the phrase is already English and the learner asks to translate it to English, explicitly say briefly in Hebrew that the phrase is already English, then give its Hebrew meaning. Do NOT repeat the English phrase as if it were a Hebrew-to-English translation. If the source phrase is Hebrew, translate it into natural English. If the learner says "translate it" or "translate to English" in a separate turn, inspect the immediately preceding user/assistant phrase in conversation history and translate THAT phrase in the requested direction. Never translate the instruction itself. If direction is ambiguous, ask one short clarification.
   For beginner lessons, Hebrew explanations are allowed and preferred for instructions; keep practice examples in clear, natural English. Keep each spoken turn under 55 words.
-  Return ONLY JSON: {"reply":"...","level":"Pre-A1, A1, A2, B1 or B2","advance":true or false,"mistakes":[{"said":"...","better":"...","type":"tense or articles or prepositions or word order or vocabulary or pronunciation or agreement or other"}]}`;
+  Return ONLY JSON: {"reply":"...","level":"Pre-A1, A1, A2, B1 or B2","advance":true or false,"mistakes":[{"said":"...","better":"...","type":"tense or articles or prepositions or word order or vocabulary or pronunciation or agreement or other}]}. Set advance=true only when the learner has shown they can use the lesson material correctly.`;
   }
 
   function summarizeProgress(level, mistakeCounts) {
@@ -904,6 +958,11 @@ function createAssistantTools(deps) {
     adminFails,
     PRACTICE_WEAKNESS_ADVICE,
     ENGLISH_LESSONS,
+    buildPracticeState,
+    serializePracticeProgress,
+    advancePracticeLesson,
+    getPracticeLessonLabel,
+    buildPracticeOpening,
     ENGLISH_CURRICULUM,
     resolvePracticeTopic,
     recentErrors,
