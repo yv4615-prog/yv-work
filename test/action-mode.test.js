@@ -10,6 +10,14 @@ test("Action Mode exposes semantic tools, including task lifecycle operations", 
   ]);
 });
 
+test("model authorization alone cannot trigger personal writes without matching user intent", () => {
+  assert.equal(hasExplicitIntent("create_user_task", "מה דעתך על המשימות שלי?", true), false);
+  assert.equal(hasExplicitIntent("create_user_task", "לא תוסיף לי משימה", true), false);
+  assert.equal(hasExplicitIntent("remember_user_info", "אני אוהב קפה", true), false);
+  assert.equal(hasExplicitIntent("remember_user_info", "תזכור שאני אוהב קפה", true), true);
+  assert.equal(hasExplicitIntent("create_user_task", "אפשר שתכניס לי את זה לרשימת הדברים לטיפול", true), true);
+});
+
 test("intent authorization comes from a semantic model tool call, not trigger words", () => {
   assert.equal(hasExplicitIntent("create_user_task", "אפשר שתכניס לי את זה לרשימת הדברים לטיפול", true), true);
   assert.equal(hasExplicitIntent("create_user_task", "תוסיף לי משימה", false), false);

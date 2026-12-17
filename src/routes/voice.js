@@ -2,6 +2,7 @@
 
 const { analyzeSpeechLanguage } = require("../utils/speech-language");
 const { inspectAudioBuffer } = require("../utils/audio-metadata");
+const { isExplicitAffirmativeConfirmation } = require("../utils/confirmation");
 
 // Returns the current hour in Israel time for context-aware greetings.
 function israelParts() {
@@ -479,7 +480,6 @@ function createVoiceHandler(deps) {
       if (consentAtStart !== "accepted" && !parseConsentAnswer(normalizedTranscription) && audioBuffer && deepgramApiKey) {
         const consentRetryStartedAt = Date.now();
         try {
-          const firstConsentTranscript = transcribedText;
           const hebrewParams = new URLSearchParams({
             model: "nova-3",
             language: "he",
@@ -499,7 +499,7 @@ function createVoiceHandler(deps) {
           const hebrewNormalized = normalizeText(hebrewTranscript);
           const hebrewDecision = parseConsentAnswer(hebrewNormalized);
           console.log(
-            `[Consent STT Fallback] first=${JSON.stringify(firstConsentTranscript)} hebrew=${JSON.stringify(hebrewTranscript)} decision=${hebrewDecision || "ambiguous"}`
+            `[Consent STT Fallback] first_chars=${transcribedText.length} hebrew_chars=${hebrewTranscript.length} decision=${hebrewDecision || "ambiguous"}`
           );
           if (hebrewTranscript && hebrewDecision) {
             transcribedText = hebrewTranscript;
@@ -550,11 +550,9 @@ function createVoiceHandler(deps) {
           decision,
           pending: consentPendingForCaller
         });
-        // TEMPORARY: full consent-stage transcript diagnostics, enabled only while
-        // callers have not accepted data storage. Remove/disable after verification.
-        // Do not log caller phone numbers, audio, or any post-consent conversation.
+        // Before consent, retain only non-content diagnostics; never log the transcript.
         console.log(
-          `[Consent Diagnostic] transcript=${JSON.stringify(transcribedText)} normalized=${JSON.stringify(normalizedTranscription)} length=${transcribedText.length} decision=${decision || "ambiguous"} action=${consentAction} pending=${consentPendingForCaller} status=${consentStatus || "none"}`
+          `[Consent Diagnostic] transcript_chars=${transcribedText.length} decision=${decision || "ambiguous"} action=${consentAction} pending=${consentPendingForCaller} status=${consentStatus || "none"}`
         );
   
         if (consentAction === "accept") {
@@ -646,7 +644,7 @@ function createVoiceHandler(deps) {
   
       if (userSession.selfDeletePending && Date.now() < userSession.selfDeletePending) {
         userSession.selfDeletePending = 0;
-        if (parseConsentAnswer(normalizedTranscription) === "yes" || normalizedTranscription.split(" ").includes("אשר")) {
+        if (isExplicitAffirmativeConfirmation(normalizedTranscription)) {
           // Persist the withdrawal lock BEFORE deleting anything. If the process crashes
           // or a later step fails, the caller cannot silently resume with old consent.
           const withdrawalStarted = await supabase.setConsent(userPhone, "withdrawal_pending");

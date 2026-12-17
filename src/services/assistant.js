@@ -3,6 +3,7 @@
 const crypto = require("crypto");
 const { createBoundedTtlMap } = require("../utils/runtime");
 const { extractLastFourDigits } = require("../utils/admin-followup");
+const { isExplicitAffirmativeConfirmation } = require("../utils/confirmation");
 
 function createContextService({ axios, supabase, safeErrorMeta, rankSemanticMemories, callGeminiSimple, fastModel }) {
   // Creates a short topic-only memory, never a replay of the caller's original wording.
@@ -907,8 +908,10 @@ function createAssistantTools(deps) {
       }
 
       if (pending.action === "delete") {
-        if (has("אשר")) {
-          const deleted = await supabase.deleteUserData(pending.phone);
+        if (isExplicitAffirmativeConfirmation(norm)) {
+          const targetPhone = normalizePhone(pending.phone);
+          if (!targetPhone) return "מספר הטלפון אינו תקין. המחיקה בוטלה";
+          const deleted = await supabase.deleteUserData(targetPhone);
           return deleted
             ? `כל הזיכרון של המספר שמסתיים ב ${pending.phone.slice(-4)} נמחק`
             : "המחיקה לא הושלמה. בדוק את חיבור Supabase ונסה שוב";
@@ -932,13 +935,15 @@ function createAssistantTools(deps) {
           session.adminPending = { ...pending, expires: Date.now() + 60000 };
           return "לא שמעתי מספר מלא. אמור את מספר הטלפון המלא בספרות";
         }
+        const targetPhone = normalizePhone(digitsInUtterance);
+        if (!targetPhone) return "מספר הטלפון אינו תקין";
         if (pending.action === "unban") {
-          const ok = await supabase.unbanUser(digitsInUtterance);
-          if (ok) localBannedUsers.delete(normalizePhone(digitsInUtterance));
+          const ok = await supabase.unbanUser(targetPhone);
+          if (ok) localBannedUsers.delete(targetPhone);
           return ok ? `החסימה של ${digitsInUtterance} בוטלה` : "לא הצלחתי לבטל את החסימה במסד הנתונים";
         }
-        const ok = await supabase.banUser(digitsInUtterance, "נחסם על ידי המנהל");
-        if (ok) localBannedUsers.set(normalizePhone(digitsInUtterance), true);
+        const ok = await supabase.banUser(targetPhone, "נחסם על ידי המנהל");
+        if (ok) localBannedUsers.set(targetPhone, true);
         return ok ? `המספר ${digitsInUtterance} נחסם` : "לא הצלחתי לשמור את החסימה במסד הנתונים";
       }
     }
@@ -980,8 +985,10 @@ function createAssistantTools(deps) {
     // שחרור וחסימה: אם המספר נאמר באותה בקשה מבצעים מיד, אחרת מבקשים אותו בשלב הבא
     if (has("בטל חסימה", "שחרר מספר", "שחרר", "הסר חסימה")) {
       if (digitsInUtterance.length >= 9) {
-        const ok = await supabase.unbanUser(digitsInUtterance);
-        if (ok) localBannedUsers.delete(normalizePhone(digitsInUtterance));
+        const targetPhone = normalizePhone(digitsInUtterance);
+        if (!targetPhone) return "מספר הטלפון אינו תקין";
+        const ok = await supabase.unbanUser(targetPhone);
+        if (ok) localBannedUsers.delete(targetPhone);
         return ok ? `החסימה של ${digitsInUtterance} בוטלה` : "לא הצלחתי לבטל את החסימה במסד הנתונים";
       }
       session.adminPending = { action: "unban", expires: Date.now() + 60000 };
@@ -989,8 +996,10 @@ function createAssistantTools(deps) {
     }
     if (has("חסום מספר", "חסום", "הוסף לחסימה")) {
       if (digitsInUtterance.length >= 9) {
-        const ok = await supabase.banUser(digitsInUtterance, "נחסם על ידי המנהל");
-        if (ok) localBannedUsers.set(normalizePhone(digitsInUtterance), true);
+        const targetPhone = normalizePhone(digitsInUtterance);
+        if (!targetPhone) return "מספר הטלפון אינו תקין";
+        const ok = await supabase.banUser(targetPhone, "נחסם על ידי המנהל");
+        if (ok) localBannedUsers.set(targetPhone, true);
         return ok ? `המספר ${digitsInUtterance} נחסם` : "לא הצלחתי לשמור את החסימה במסד הנתונים";
       }
       session.adminPending = { action: "ban", expires: Date.now() + 60000 };
