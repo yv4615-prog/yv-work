@@ -331,6 +331,8 @@ test("English tutor instructions enforce Hebrew-first teaching and contextual ex
 test("English tutor maps greeting, close-friend and street topics to practical lessons", () => {
   const { tools } = makeAssistantTools({ intent: "none", confidence: 0.9 });
   assert.equal(tools.resolvePracticeTopic("greetings").title, "ברכות והיכרות");
+  assert.equal(tools.resolvePracticeTopic("הלו").title, "ברכות והיכרות");
+  assert.equal(tools.resolvePracticeTopic("hello").title, "ברכות והיכרות");
   assert.equal(tools.resolvePracticeTopic("חבר קרוב").title, "שיחות עם חברים");
   assert.equal(tools.resolvePracticeTopic("street").title, "שיחות עם אנשים ברחוב");
 });
@@ -345,6 +347,19 @@ test("English tutor safely returns an empty Hebrew-fallback response for malform
   assert.equal(result.reply, "");
   assert.equal(result.exercise, false);
   assert.equal(result.advance, false);
+});
+
+test("English tutor rejects English-only model replies for a Hebrew-first learner", async () => {
+  const { tools } = makeAssistantTools({}, {
+    post: async () => ({ data: { candidates: [{ content: { parts: [{ text: JSON.stringify({
+      reply: "Hello, how are you?", level: "A1", exercise: true, advance: false, mistakes: [null]
+    }) }] } }] } })
+  });
+  const result = await tools.callPracticeTutor({
+    key: "test-key", systemInstruction: "Hebrew", history: [], userText: "תגיד הלו"
+  });
+  assert.equal(result.reply, "");
+  assert.equal(result.mistakes.length, 0);
 });
 
 test("English tutor does not count translations or clarifications as practice exercises", () => {

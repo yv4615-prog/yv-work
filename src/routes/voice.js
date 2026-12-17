@@ -710,7 +710,9 @@ function createVoiceHandler(deps) {
         ? Promise.resolve({ intent: "search", confidence: 0.99, query: transcribedText, routing: "explicit_search" })
         : classifySemanticIntent({
             text: transcribedText,
-            history: userSession.history,
+            history: userSession.practice?.history?.length
+              ? userSession.practice.history
+              : userSession.history,
             apiKeys: geminiKeys,
             systemInstruction: semanticSystemInstruction,
             model: semanticModel
@@ -769,6 +771,12 @@ function createVoiceHandler(deps) {
       };
 
       let semanticIntent = await semanticIntentPromise;
+      // Do not treat a question about the current lesson example as a topic switch.
+      // The learner must explicitly ask to change topics while a lesson is active.
+      if (userSession.practice && semanticIntent.intent === "practice_topic" &&
+          !/^(?:אני רוצה ללמוד על|תלמד אותי על|בוא(?:י)? נעבור ל|נעבור ל|בוא(?:י)? נחליף נושא ל|תחליף(?: לי)? נושא ל|נושא חדש|אני רוצה לעבור ל|teach me about|switch to)(?:\\s|$)/i.test(transcribedText.trim())) {
+        semanticIntent = { intent: "none", confidence: semanticIntent.confidence, answer: "" };
+      }
       let searchFallbackReason = null;
       if (semanticIntent.intent === "none" && settings.search_enabled !== false &&
           (semanticIntent.confidence < 0.78 || contextualSearchCue)) {

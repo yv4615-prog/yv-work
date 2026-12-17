@@ -233,6 +233,7 @@ function createAssistantTools(deps) {
       "A general opinion or conversational opener such as Hebrew \"מה אתה אומר על X?\", \"מה דעתך על X?\" or English \"What do you think about X?\" is ordinary conversation: use none, not search. Do not infer a web-search request from a topic, a product/game name, an opinion question, noisy speech recognition, repetition or filler alone. Choose search only when the user clearly asks to search/check online, requests current verifiable facts, or asks a factual lookup/comparison that needs external sources.",
       "For search, create a standalone, precise query for the search engine. Resolve pronouns and short follow-ups using recent conversation context. Preserve exact names, models, locations, dates, versions and constraints. Remove conversational filler, do not add facts the user did not provide, and keep the query in the language most likely to find authoritative sources.",
       "practice_start means begin English lessons; when a topic is named, extract it in topic. practice_topic means an active learner wants to switch to or focus on a named subject such as colors, letters, food, shopping, travel, daily phrases, street conversations, greetings, meeting people, close friends or small talk; extract a short topic name in topic. Understand requests like learning how to greet a stranger versus a close friend as practical conversation topics, not grammar-only questions. practice_stop/progress mean end or check the course. summary asks for a recap of previous conversations; profile asks for a broader personal profile/analysis; deep_details asks to expand the immediately preceding answer; recall asks what was said earlier about a topic or project. time/date/weekday ask for current local time, date or day; conversation_reset clearly asks to restart this conversation, not delete saved data.",
+      "During an active English lesson, a contextual follow-up such as \"what if it is a close friend?\" or \"ומה אם זה חבר קרוב?\" is part of the lesson: classify it as none so the tutor answers it directly. Use practice_topic only for an explicit request to change the lesson topic, not for a question about the current example.",
       "set_name or set_city only when the user clearly states a new preferred name or residence city. Extract only the value, never infer it.",
       "language_english/hebrew only when the user clearly asks to switch language. preference_update only for a clear request to change response style; extract responseStyle=concise|detailed, tone=friendly|professional, followUp=minimal|proactive, initiative=off|on. Use null for fields not explicitly requested.",
       "task_followup_complete/defer and initiative_accept/decline are contextual answers to the immediately preceding assistant question or proposal. Use them only when recent turns make the reference unambiguous.",
@@ -499,11 +500,13 @@ function createAssistantTools(deps) {
       if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
         return {
           ...parsed,
-          reply: typeof parsed.reply === "string" ? parsed.reply.trim() : "",
+          reply: typeof parsed.reply === "string" && /[\\u0590-\\u05FF]/.test(parsed.reply) ? parsed.reply.trim() : "",
           level: typeof parsed.level === "string" ? parsed.level : null,
           advance: parsed.advance === true,
           exercise: parsed.exercise === true,
-          mistakes: Array.isArray(parsed.mistakes) ? parsed.mistakes : []
+          mistakes: Array.isArray(parsed.mistakes)
+            ? parsed.mistakes.filter((item) => item && typeof item === "object" && !Array.isArray(item)).slice(0, 8)
+            : []
         };
       }
     } catch (_) {
@@ -515,11 +518,13 @@ function createAssistantTools(deps) {
           if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
             return {
               ...parsed,
-              reply: typeof parsed.reply === "string" ? parsed.reply.trim() : "",
+              reply: typeof parsed.reply === "string" && /[\\u0590-\\u05FF]/.test(parsed.reply) ? parsed.reply.trim() : "",
               level: typeof parsed.level === "string" ? parsed.level : null,
               advance: parsed.advance === true,
               exercise: parsed.exercise === true,
-              mistakes: Array.isArray(parsed.mistakes) ? parsed.mistakes : []
+              mistakes: Array.isArray(parsed.mistakes)
+            ? parsed.mistakes.filter((item) => item && typeof item === "object" && !Array.isArray(item)).slice(0, 8)
+            : []
             };
           }
         } catch (_) {}
@@ -614,6 +619,9 @@ function createAssistantTools(deps) {
     friend: { title: "שיחות עם חברים", lessons: ["ברכות בין חברים", "כינויים חבריים וסלנג נפוץ", "לספר מה חדש", "להציע להיפגש ולתאם תוכניות"] },
     greeting: { title: "ברכות והיכרות", lessons: ["Hello ו-Hi: איך אומרים שלום", "How are you ו-What's up: מה נשמע", "ברכה לאדם זר לעומת חבר", "הצגה עצמית ופתיחת שיחה"] },
     greetings: { title: "ברכות והיכרות", lessons: ["Hello ו-Hi: איך אומרים שלום", "How are you ו-What's up: מה נשמע", "ברכה לאדם זר לעומת חבר", "הצגה עצמית ופתיחת שיחה"] },
+    hello: { title: "ברכות והיכרות", lessons: ["Hello ו-Hi: איך אומרים שלום", "How are you ו-What's up: מה נשמע", "ברכה לאדם זר לעומת חבר", "הצגה עצמית ופתיחת שיחה"] },
+    hi: { title: "ברכות והיכרות", lessons: ["Hello ו-Hi: איך אומרים שלום", "How are you ו-What's up: מה נשמע", "ברכה לאדם זר לעומת חבר", "הצגה עצמית ופתיחת שיחה"] },
+    הלו: { title: "ברכות והיכרות", lessons: ["Hello ו-Hi: איך אומרים שלום", "How are you ו-What's up: מה נשמע", "ברכה לאדם זר לעומת חבר", "הצגה עצמית ופתיחת שיחה"] },
     ברכות: { title: "ברכות והיכרות", lessons: ["Hello ו-Hi: איך אומרים שלום", "How are you ו-What's up: מה נשמע", "ברכה לאדם זר לעומת חבר", "הצגה עצמית ופתיחת שיחה"] },
     היכרות: { title: "ברכות והיכרות", lessons: ["Hello ו-Hi: איך אומרים שלום", "How are you ו-What's up: מה נשמע", "ברכה לאדם זר לעומת חבר", "הצגה עצמית ופתיחת שיחה"] },
     שלום: { title: "ברכות והיכרות", lessons: ["Hello ו-Hi: איך אומרים שלום", "How are you ו-What's up: מה נשמע", "ברכה לאדם זר לעומת חבר", "הצגה עצמית ופתיחת שיחה"] },
