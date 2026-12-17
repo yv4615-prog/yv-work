@@ -2,10 +2,10 @@
 
 function normalizeConfirmation(value) {
   return String(value || "").toLowerCase()
-    .replace(/[\\u0591-\\u05C7]/g, "")
+    .replace(/[\u0591-\u05C7]/g, "")
     .replace(/[םןץףך]/g, (c) => ({ "ם": "מ", "ן": "נ", "ץ": "צ", "ף": "פ", "ך": "כ" }[c]))
-    .replace(/[^\\u0590-\\u05FFa-z0-9\\s]/g, " ")
-    .replace(/\\s+/g, " ").trim();
+    .replace(/[^\u0590-\u05FFa-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ").trim();
 }
 
 const AFFIRMATIVE_TOKENS = new Set([
@@ -24,7 +24,7 @@ function isExplicitAffirmativeConfirmation(value) {
   const tokens = normalized.split(" ");
   if (tokens.some((token) => NEGATIVE_TOKENS.has(token))) return false;
   return tokens.some((token) => AFFIRMATIVE_TOKENS.has(token)) &&
-    tokens.every((token) => AFFIRMATIVE_TOKENS.has(token) || ["אני", "את", "אתה", "כן"].includes(token));
+    tokens.every((token) => AFFIRMATIVE_TOKENS.has(token) || ["אני", "את", "אתה"].includes(token));
 }
 
 module.exports = { normalizeConfirmation, isExplicitAffirmativeConfirmation };
