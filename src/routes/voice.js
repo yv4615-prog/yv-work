@@ -771,12 +771,6 @@ function createVoiceHandler(deps) {
       };
 
       let semanticIntent = await semanticIntentPromise;
-      // Do not treat a question about the current lesson example as a topic switch.
-      // The learner must explicitly ask to change topics while a lesson is active.
-      if (userSession.practice && semanticIntent.intent === "practice_topic" &&
-          !/^(?:אני רוצה ללמוד על|תלמד אותי על|בוא(?:י)? נעבור ל|נעבור ל|בוא(?:י)? נחליף נושא ל|תחליף(?: לי)? נושא ל|נושא חדש|אני רוצה לעבור ל|teach me about|switch to)(?:\s|$)/i.test(transcribedText.trim())) {
-        semanticIntent = { intent: "none", confidence: semanticIntent.confidence, answer: "" };
-      }
       let searchFallbackReason = null;
       if (semanticIntent.intent === "none" && settings.search_enabled !== false &&
           (semanticIntent.confidence < 0.78 || contextualSearchCue)) {
@@ -802,8 +796,10 @@ function createVoiceHandler(deps) {
 
       // Restore an active English lesson after a process restart or session-cache expiry.
       // The per-session flag avoids an extra Supabase read on every turn in the same session.
+      const explicitPracticeTopicChange = semanticIntent.intent === "practice_topic" &&
+        /^(?:אני רוצה ללמוד על|תלמד אותי על|בוא(?:י)? נעבור ל|נעבור ל|בוא(?:י)? נחליף נושא ל|תחליף(?: לי)? נושא ל|נושא חדש|אני רוצה לעבור ל|teach me about|switch to)(?:\s|$)/i.test(transcribedText.trim());
       if (!userSession.practice && !userSession.practiceChecked &&
-          semanticIntent.intent !== "practice_start" && semanticIntent.intent !== "practice_topic") {
+          semanticIntent.intent !== "practice_start" && !explicitPracticeTopicChange) {
         userSession.practiceChecked = true;
         const practiceRestoreStartedAt = Date.now();
         const savedPractice = await supabase.loadProgress(userPhone, "en");
@@ -815,6 +811,11 @@ function createVoiceHandler(deps) {
         } else {
           console.log(`📚 [Practice] no active lesson to restore duration_ms=${Date.now() - practiceRestoreStartedAt}`);
         }
+      }
+      // Apply the contextual-follow-up guard after restoration too, so the first
+      // turn after a server restart cannot accidentally reset the active lesson.
+      if (userSession.practice && semanticIntent.intent === "practice_topic" && !explicitPracticeTopicChange) {
+        semanticIntent = { intent: "none", confidence: semanticIntent.confidence, answer: "" };
       }
       const pendingTask = userSession.pendingTaskFlow;
       if (pendingTask?.stage === "follow_up") {
