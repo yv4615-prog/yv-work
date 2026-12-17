@@ -301,14 +301,34 @@ test("English practice advances only after explicit mastery and at least two exe
   assert.equal(state.exercises, 0);
 });
 
-test("English tutor instructions enforce contextual translation and spaced review", () => {
+test("English tutor instructions enforce Hebrew-first teaching and contextual explanations", () => {
   const { tools } = makeAssistantTools({ intent: "none", confidence: 0.9 });
   const prompt = tools.buildPracticeInstruction({
     topic: "colors", lessonIndex: 0, level: "Pre-A1", exercises: 3,
     mistakeCounts: { vocabulary: 2 },
     recentMistakes: [{ said: "blu", better: "blue", type: "pronunciation" }]
   });
+  assert.match(prompt, /NON-NEGOTIABLE LANGUAGE POLICY/);
+  assert.match(prompt, /MUST be in Hebrew/);
+  assert.match(prompt, /stranger vs acquaintance vs close friend/);
+  assert.match(prompt, /answer it directly in Hebrew/);
   assert.match(prompt, /phrase is already English/i);
   assert.match(prompt, /Recent corrections to revisit/);
-  assert.match(prompt, /review question every third exercise/i);
+  assert.match(prompt, /every third genuine practice exercise/i);
+  assert.match(prompt, /independent mastery/i);
+});
+
+test("English course opening is Hebrew-first", () => {
+  const { tools } = makeAssistantTools({ intent: "none", confidence: 0.9 });
+  const opening = tools.buildPracticeOpening(tools.buildPracticeState(null, ""));
+  assert.match(opening, /^שלום!/);
+  assert.match(opening, /אסביר הכול בעברית/);
+  assert.doesNotMatch(opening, /^Welcome|^Great choice/i);
+});
+
+test("English tutor supports practical street greetings and close-friend context", () => {
+  const { tools } = makeAssistantTools({ intent: "none", confidence: 0.9 });
+  const street = tools.resolvePracticeTopic("street");
+  assert.equal(street.title, "שיחות עם אנשים ברחוב");
+  assert.match(street.lessons.join(" "), /חבר קרוב/);
 });
