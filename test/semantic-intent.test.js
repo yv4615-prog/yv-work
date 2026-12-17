@@ -29,6 +29,25 @@ function makeAssistantTools(modelReply) {
   return { tools, calls };
 }
 
+test("contextual follow-up inherits an explicit previous web search", () => {
+  const { tools } = makeAssistantTools({ intent: "none", confidence: 0.9 });
+  const result = tools.detectContextualSearchIntent("ומה לגבי המחיר?", [
+    { role: "user", content: "תחפש באינטרנט מידע על מכשיר X" },
+    { role: "assistant", content: "מצאתי כמה מקורות על המכשיר." }
+  ]);
+  assert.equal(result.reason, "contextual_followup");
+  assert.match(result.query, /מכשיר X/);
+  assert.match(result.query, /המחיר/);
+});
+
+test("contextual follow-up does not trigger without a preceding explicit search", () => {
+  const { tools } = makeAssistantTools({ intent: "none", confidence: 0.9 });
+  assert.equal(tools.detectContextualSearchIntent("ומה לגבי המחיר?", [
+    { role: "user", content: "דיברנו על מכשיר X" },
+    { role: "assistant", content: "נשמע מעניין." }
+  ]), null);
+});
+
 test("semantic intent understands a paraphrased weather request and extracts its city", async () => {
   const { tools, calls } = makeAssistantTools({
     intent: "weather", confidence: 0.96, city: "ירושלים"

@@ -366,6 +366,31 @@ function createAssistantTools(deps) {
     const freshness = freshnessCues.find((phrase) => fuzzyIncludes(norm, normalizeText(phrase)));
     const topic = topicCues.find((phrase) => fuzzyIncludes(norm, normalizeText(phrase)));  if (freshness && topic) return { reason: "freshness_plus_topic", trigger: `${freshness} + ${topic}` };
     return null;}
+  function detectContextualSearchIntent(text, history = []) {
+    const current = String(text || "").trim();
+    const norm = normalizeText(current);
+    if (!norm || !Array.isArray(history) || !history.length) return null;
+    const followUpPhrases = [
+      "ומה לגבי", "ומה עם", "תבדוק גם", "בדוק גם", "תחפש גם", "חפש גם",
+      "תשווה ביניהם", "תשווה את", "מה ההבדל ביניהם", "תביא עוד מקורות",
+      "מקורות נוספים", "תמשיך לחפש", "תבדוק את זה", "האם זה נכון",
+      "ומה המחיר", "כמה זה עולה", "יש עדכון", "מה השתנה",
+      "what about", "compare them", "any update", "more sources", "is that correct"
+    ];
+    if (!followUpPhrases.some((phrase) => norm.includes(normalizeText(phrase)))) return null;
+    const previousUser = [...history].reverse().find((turn) =>
+      turn && turn.role !== "assistant" && String(turn.content || "").trim()
+    );
+    if (!previousUser) return null;
+    const previousText = String(previousUser.content || "").trim();
+    const previousCue = detectSearchIntent(normalizeText(previousText));
+    if (!previousCue || previousCue.reason !== "explicit_request") return null;
+    return {
+      reason: "contextual_followup",
+      query: `בהמשך לחיפוש: ${previousText.slice(0, 180)}. שאלת המשך: ${current.slice(0, 180)}`.slice(0, 380)
+    };
+  }
+
   function fuzzyIncludes(norm, phrase) {
     if (norm.includes(phrase)) return true;  const words = norm.split(" ").filter(Boolean);
     const target = phrase.split(" ").filter(Boolean);
@@ -790,6 +815,7 @@ function createAssistantTools(deps) {
     isAdminLocked,
     registerAdminFail,
     detectSearchIntent,
+    detectContextualSearchIntent,
     classifySemanticIntent,
     fuzzyIncludes,
     getWeatherText,
