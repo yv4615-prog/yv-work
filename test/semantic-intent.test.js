@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createAssistantTools } = require("../src/services/assistant");
+const { createAssistantTools, createContextService } = require("../src/services/assistant");
 
 function makeAssistantTools(modelReply) {
   const calls = [];
@@ -131,4 +131,69 @@ test("semantic classifier supports contextual task and initiative follow-ups", a
     history: [{ role: "assistant", content: "רוצה שנתחיל לטפל בשלב הבא של הפרויקט?" }],
     apiKeys: ["test-key"]
   })).intent, "initiative_decline");
+});
+
+test("explicit web-search intent is recognized without broad generic check phrases", () => {
+  const { tools } = makeAssistantTools({ intent: "none", confidence: 0.9 });
+  assert.equal(tools.detectSearchIntent("תבדוק באינטרנט מי זכה בבחירות").reason, "explicit_request");
+  assert.equal(tools.detectSearchIntent("אל תחפש באינטרנט"), null);
+  assert.equal(tools.detectSearchIntent("תבדוק לי אם אני צודק"), null);
+});
+
+test("Tavily uses bearer authentication, fast search by default, and relevance-ranked unique sources", async () => {
+  const previousKey = process.env.TAVILY_API_KEY;
+  process.env.TAVILY_API_KEY = "test-tavily-key";
+  const requests = [];
+  const context = createContextService({
+    axios: {
+      post: async (url, payload, config) => {
+        requests.push({ url, payload, config });
+        return { data: { results: [
+          { title: "Lower score", url: "https://same.example/a", content: "A", score: 0.4 },
+          { title: "Best source", url: "https://best.example/b", content: "B", score: 0.9 },
+          { title: "Duplicate domain", url: "https://same.example/c", content: "C", score: 0.8 },
+          { title: "Third source", url: "https://third.example/d", content: "D", score: 0.7 }
+        ] } };
+      }
+    },
+    supabase: {},
+    safeErrorMeta: () => ({}),
+    rankSemanticMemories: () => [],
+    callGeminiSimple: async () => ({}),
+    fastModel: "test"
+  });
+  try {
+    const results = await context.searchWithTavily("מי זכה בבחירות", 1500);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].url, "https://api.tavily.com/search");
+    assert.equal(requests[0].config.headers.Authorization, "Bearer test-tavily-key");
+    assert.equal(requests[0].payload.search_depth, "fast");
+    assert.equal(requests[0].payload.max_results, 7);
+    assert.deepEqual(results.map((row) => row.title), ["Best source", "Duplicate domain", "Third source"]);
+  } finally {
+    if (previousKey === undefined) delete process.env.TAVILY_API_KEY;
+    else process.env.TAVILY_API_KEY = previousKey;
+  }
+});
+
+test("Tavily can use advanced depth and news topic when explicitly requested", async () => {
+  const previousKey = process.env.TAVILY_API_KEY;
+  process.env.TAVILY_API_KEY = "test-tavily-key";
+  let payload;
+  const context = createContextService({
+    axios: { post: async (_url, body) => { payload = body; return { data: { results: [] } }; } },
+    supabase: {},
+    safeErrorMeta: () => ({}),
+    rankSemanticMemories: () => [],
+    callGeminiSimple: async () => ({}),
+    fastModel: "test"
+  });
+  try {
+    await context.searchWithTavily("השוואה מעמיקה", 1500, { searchDepth: "advanced", topic: "news" });
+    assert.equal(payload.search_depth, "advanced");
+    assert.equal(payload.topic, "news");
+  } finally {
+    if (previousKey === undefined) delete process.env.TAVILY_API_KEY;
+    else process.env.TAVILY_API_KEY = previousKey;
+  }
 });
