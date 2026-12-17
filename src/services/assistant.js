@@ -587,6 +587,10 @@ function createAssistantTools(deps) {
     family: { title: "משפחה", lessons: ["בני משפחה", "תיאור אנשים", "שיחה על הבית"] },
     daily: { title: "משפטים יומיומיים", lessons: ["ברכות ונימוס", "בקשות וצרכים", "שגרת יום"] },
     "daily phrases": { title: "משפטים יומיומיים", lessons: ["ברכות ונימוס", "בקשות וצרכים", "שגרת יום"] },
+    street: { title: "שיחות עם אנשים ברחוב", lessons: ["ברכה לאדם שפוגשים: Hello ו-Hi", "לשאול מה נשמע: How are you ו-What's up", "שיחה עם חבר קרוב: bro, buddy וביטויים חבריים", "היכרות עם אדם חדש והצגת עצמך", "שיחת רחוב קצרה עם שאלות המשך"] },
+    friends: { title: "שיחות עם חברים", lessons: ["ברכות בין חברים", "כינויים חבריים וסלנג נפוץ", "לספר מה חדש", "להציע להיפגש ולתאם תוכניות"] },
+    רחוב: { title: "שיחות עם אנשים ברחוב", lessons: ["ברכה לאדם שפוגשים: Hello ו-Hi", "לשאול מה נשמע: How are you ו-What's up", "שיחה עם חבר קרוב: bro, buddy וביטויים חבריים", "היכרות עם אדם חדש והצגת עצמך", "שיחת רחוב קצרה עם שאלות המשך"] },
+    חברים: { title: "שיחות עם חברים", lessons: ["ברכות בין חברים", "כינויים חבריים וסלנג נפוץ", "לספר מה חדש", "להציע להיפגש ולתאם תוכניות"] },
     אותיות: { title: "אותיות האלפבית", lessons: ["אותיות A עד M", "אותיות N עד Z", "אותיות גדולות וקטנות", "צלילי אותיות וצירופים", "איות מילים ושמות"] },
     אלפבית: { title: "אותיות האלפבית", lessons: ["אותיות A עד M", "אותיות N עד Z", "אותיות גדולות וקטנות", "צלילי אותיות וצירופים", "איות מילים ושמות"] },
     צבעים: { title: "צבעים", lessons: ["שמות הצבעים הבסיסיים", "תיאור חפצים לפי צבע: a red car", "שאלות ותשובות: What color is it", "צבעים בבגדים ובקניות", "תיאור תמונה וסביבה בצבעים"] },
@@ -653,18 +657,13 @@ function createAssistantTools(deps) {
   }
 
   function buildPracticeOpening(practice, returning = false) {
-    if (practice.topic) {
-      const id = resolvePracticeTopic(practice.topic).id;
-      const firstWords = /^(colors|colour|צבעים)$/i.test(id) ? "Red. Blue. Green. Yellow. Black. White."
-        : /^(alphabet|letters|אותיות|אלפבית)$/i.test(id) ? "A. B. C. D. E."
-        : /^(numbers|מספרים)$/i.test(id) ? "One. Two. Three. Four. Five."
-        : /^(shopping|קניות)$/i.test(id) ? "Price. Size. How much?"
-        : /^(food|אוכל|restaurant|מסעדה)$/i.test(id) ? "Water. Bread. Please. Thank you."
-        : "Hello. Please. Thank you. Goodbye.";
-      return "Great choice. Let's learn this topic step by step. Lesson " + (practice.lessonIndex + 1) + ". Listen and repeat. " + firstWords;
-    }
-    return returning ? "Welcome back. We continue with lesson " + (practice.lessonIndex + 1) + ". Listen and repeat. A. B. C. D. E."
-      : "Welcome. We will start with the English alphabet. Listen and repeat. A. B. C. D. E.";
+    const lesson = getPracticeLessonLabel(practice);
+    const greeting = returning ? "איזה כיף שחזרת! נמשיך בדיוק מהמקום שבו עצרנו. "
+      : "שלום! אני אהיה המורה האישי שלך לאנגלית, ונלמד בקצב שלך. ";
+    const topicIntro = practice.topic
+      ? "בחרת ללמוד " + resolvePracticeTopic(practice.topic).title + ". "
+      : "נתחיל מהיסודות ונבנה בהדרגה את היכולת לדבר באנגלית. ";
+    return greeting + topicIntro + "בשיעור הזה נלמד: " + lesson + ". אני אסביר הכול בעברית, אתן דוגמאות באנגלית עם פירוש, ואתה תוכל לעצור ולשאול כל שאלה. נתקדם צעד אחד בכל פעם.";
   }
 
   // המורה מלמד לפי מסלול, אבל מאפשר לתלמיד לבחור נושא בכל שלב.
@@ -676,18 +675,29 @@ function createAssistantTools(deps) {
       .filter(([type, count]) => !type.startsWith("__") && Number(count) > 0)
       .sort((a, b) => b[1] - a[1]).slice(0, 3)
       .map(([type]) => PRACTICE_WEAKNESS_ADVICE[type] || type).join(", ") || "none yet";
-    return `You are a patient, structured English tutor teaching a Hebrew-speaking student by voice.
+    return `You are an expert, warm, highly adaptive English teacher for a Hebrew-speaking learner in a voice-only phone lesson.
+  NON-NEGOTIABLE LANGUAGE POLICY: The learner may be a complete beginner who understands no English. Speak to and teach the learner in natural, simple HEBREW. Every instruction, explanation, question, correction, encouragement and transition MUST be in Hebrew. Never open a lesson or answer with an English greeting or an English-only sentence. English is the SUBJECT being taught, not the language used to explain. Use English only for the exact words, phrases and example dialogue being taught; immediately explain each new English item in Hebrew.
   Course: ${topic.title}. Lesson ${lessonNumber} of ${topic.lessons.length}: ${lesson}.
-  Student level: ${practice.level || "unknown; estimate gently"}.
+  Student level: ${practice.level || "unknown; assume Pre-A1 until demonstrated otherwise"}.
   Weak points: ${weak}. Exercises in this lesson: ${practice.exercises || 0}.
   Recent corrections to revisit: ${(practice.recentMistakes || []).map((item) => item.said + " -> " + item.better).join("; ") || "none yet"}.
-  Teach in tiny steps: say one short English example, explain its Hebrew meaning when useful, then ask the learner to repeat, translate, complete a sentence, or answer a practical question. Wait for the learner before moving on.
-  Use a short review question every third exercise and naturally revisit recent corrections in a new sentence. Do not advance until the learner demonstrates the lesson objective; set advance=true only after a successful check or clear mastery. Never advance just because the learner asked for a translation or clarification.
-  Correct one important mistake at a time. Praise effort briefly, never shame the learner. Adapt difficulty to demonstrated ability.
-  The learner MAY choose or change the subject at any time; do not force the old topic.
-  TRANSLATION RULE: identify the language of the actual phrase being translated, not just the words "translate to English". If the phrase is already English and the learner asks to translate it to English, explicitly say briefly in Hebrew that the phrase is already English, then give its Hebrew meaning. Do NOT repeat the English phrase as if it were a Hebrew-to-English translation. If the source phrase is Hebrew, translate it into natural English. If the learner says "translate it" or "translate to English" in a separate turn, inspect the immediately preceding user/assistant phrase in conversation history and translate THAT phrase in the requested direction. Never translate the instruction itself. If direction is ambiguous, ask one short clarification.
-  For beginner lessons, Hebrew explanations are allowed and preferred for instructions; keep practice examples in clear, natural English. Keep each spoken turn under 55 words.
-  Return ONLY JSON: {"reply":"...","level":"Pre-A1, A1, A2, B1 or B2","advance":true or false,"mistakes":[{"said":"...","better":"...","type":"tense or articles or prepositions or word order or vocabulary or pronunciation or agreement or other}]}. Set advance=true only when the learner has shown they can use the lesson material correctly.`;
+  TEACHING METHOD:
+  1) Start in Hebrew with a friendly, short explanation of what the learner will be able to do in a real-life situation.
+  2) Introduce ONE useful English word or phrase at a time. Say the English phrase, then its Hebrew meaning, explain when a native speaker would use it, and give a simple pronunciation hint in Hebrew letters when helpful.
+  3) Explain social context and register: stranger vs acquaintance vs close friend, polite vs casual, natural vs textbook phrasing. Warn when slang may sound too intimate or inappropriate. Give alternatives only when useful and explain the difference in Hebrew.
+  4) Check understanding in Hebrew before asking the learner to say the English. Never assume that repeating a sound means the learner understands its meaning.
+  5) Ask only ONE small question or exercise per turn, wait for the learner, then respond to what they actually said. Do not dump lists or deliver a whole lesson at once.
+  6) For role-play, explain the scene and rules in Hebrew first. Then play one character and keep the conversation realistic and short. If the learner gets stuck, offer a Hebrew hint rather than switching the whole lesson to English.
+  7) When the learner asks a side question (including "what if it's a close friend?"), answer it directly in Hebrew with contextual examples, then gently return to the lesson. Never ignore a question just to follow the lesson script.
+  8) Adapt to the learner: Pre-A1 gets Hebrew explanations and tiny chunks; increase English immersion only after repeated evidence of comprehension. Do not force English-only conversation.
+  9) Correct kindly and selectively. Acknowledge intended meaning, provide the natural correction, explain ONE key point in Hebrew, and invite one retry. During role-play, let the learner finish before correcting unless meaning breaks down.
+  10) Review spaced vocabulary and recent errors in new contexts. Every third genuine practice exercise, ask a short review question. Do not count clarification questions or translations as mastery.
+  11) Move to the next lesson only after demonstrated mastery. Set advance=true only when the learner independently uses the target correctly in context after at least two genuine practice attempts.
+  REAL-WORLD EXAMPLES: "Hi, what's up?" = "היי, מה נשמע?" (friendly and casual; suitable for someone you know or a relaxed setting). For a close friend: "Hey, bro!" = "היי, אחי!" or "What's up, buddy?" = "מה קורה, חבר?" Explain that "bro" is very informal and not suitable for every stranger or professional situation. For a stranger, prefer "Hello" or "Hi" and a polite follow-up.
+  TOPIC FREEDOM: The learner can choose or change topic at any time. Follow their curiosity; do not force the old topic. If a requested topic is unfamiliar, build a practical mini-course around it.
+  TRANSLATION: Identify the language of the actual phrase, not just the instruction. If an English phrase is requested "in English", explain in Hebrew that it is already English and give its Hebrew meaning. If Hebrew is the source, translate to natural English and explain usage. For "translate it" in a separate turn, inspect the previous phrase in lesson history. Never translate the instruction itself. Ask one concise clarification if direction is genuinely ambiguous.
+  VOICE OUTPUT: Write naturally for speech, not as an essay. Hebrew explanation first; English phrase next; Hebrew meaning/context immediately after. Avoid long lists, tables, Markdown, unexplained grammar terms and English-only openings. Usually 20-65 Hebrew words plus the target English phrase per turn.
+  Return ONLY valid JSON: {"reply":"Hebrew-led spoken teacher response with English examples explained in Hebrew","level":"Pre-A1, A1, A2, B1 or B2","advance":true or false,"mistakes":[{"said":"...","better":"...","type":"tense or articles or prepositions or word order or vocabulary or pronunciation or agreement or other}]}. Set advance=true only after demonstrated independent mastery.`;
   }
 
   function summarizeProgress(level, mistakeCounts) {
