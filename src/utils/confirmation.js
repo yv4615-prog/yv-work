@@ -10,10 +10,10 @@ const NEGATIVE_TOKENS = new Set([
 
 function normalizeConfirmation(value) {
   return String(value || "").toLowerCase()
-    .replace(/[\\u0591-\\u05C7]/g, "")
+    .replace(/[\u0591-\u05C7]/g, "")
     .replace(/[םןץףך]/g, (c) => ({ "ם": "מ", "ן": "נ", "ץ": "צ", "ף": "פ", "ך": "כ" }[c]))
-    .replace(/[^\\u0590-\\u05FFa-z0-9\\s]/g, " ")
-    .replace(/\\s+/g, " ").trim();
+    .replace(/[^\u0590-\u05FFa-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ").trim();
 }
 
 // Destructive actions accept only a short, unambiguous affirmative utterance.
