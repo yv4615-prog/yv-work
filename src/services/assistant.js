@@ -632,14 +632,24 @@ function createAssistantTools(deps) {
       said: String(item?.said || "").slice(0, 80), better: String(item?.better || "").slice(0, 80),
       type: PRACTICE_WEAKNESS_ADVICE[item?.type] ? item.type : "other"
     })) : [];
+    const history = Array.isArray(saved?.mistakes?.__history) ? saved.mistakes.__history.slice(-8).map((turn) => ({
+      role: turn?.role === "assistant" ? "assistant" : "user",
+      content: String(turn?.content || "").slice(0, 500)
+    })) : [];
     return { level: saved?.level || null, mistakeCounts, sessions: Number(saved?.sessions || 0), lessonIndex,
-      exercises: Math.max(0, Number(saved?.mistakes?.__lesson_exercises) || 0), topic, recentMistakes, history: [] };
+      exercises: Math.max(0, Number(saved?.mistakes?.__lesson_exercises) || 0), topic, recentMistakes, history,
+      active: saved?.mistakes?.__active === true };
   }
 
   function serializePracticeProgress(practice) {
     return { level: practice.level || null, mistakes: { ...(practice.mistakeCounts || {}),
       __topic: String(practice.topic || ""), __lesson_exercises: Math.max(0, Number(practice.exercises) || 0),
-      __recent_mistakes: (Array.isArray(practice.recentMistakes) ? practice.recentMistakes : []).slice(-8)
+      __recent_mistakes: (Array.isArray(practice.recentMistakes) ? practice.recentMistakes : []).slice(-8),
+      __history: (Array.isArray(practice.history) ? practice.history : []).slice(-8).map((turn) => ({
+        role: turn?.role === "assistant" ? "assistant" : "user",
+        content: String(turn?.content || "").slice(0, 500)
+      })),
+      __active: practice.active === true
     }, sessions: Number(practice.sessions || 0), lessonIndex: Math.max(0, Number(practice.lessonIndex) || 0) };
   }
 
@@ -695,7 +705,7 @@ function createAssistantTools(deps) {
   11) Move to the next lesson only after demonstrated mastery. Set advance=true only when the learner independently uses the target correctly in context after at least two genuine practice attempts.
   REAL-WORLD EXAMPLES: "Hi, what's up?" = "היי, מה נשמע?" (friendly and casual; suitable for someone you know or a relaxed setting). For a close friend: "Hey, bro!" = "היי, אחי!" or "What's up, buddy?" = "מה קורה, חבר?" Explain that "bro" is very informal and not suitable for every stranger or professional situation. For a stranger, prefer "Hello" or "Hi" and a polite follow-up.
   TOPIC FREEDOM: The learner can choose or change topic at any time. Follow their curiosity; do not force the old topic. If a requested topic is unfamiliar, build a practical mini-course around it.
-  TRANSLATION: Identify the language of the actual phrase, not just the instruction. If an English phrase is requested "in English", explain in Hebrew that it is already English and give its Hebrew meaning. If Hebrew is the source, translate to natural English and explain usage. For "translate it" in a separate turn, inspect the previous phrase in lesson history. Never translate the instruction itself. Ask one concise clarification if direction is genuinely ambiguous.
+  TRANSLATION: Identify the language of the actual phrase, not just the instruction. If an English phrase is requested "in English", explain in Hebrew that the phrase is already English and give its Hebrew meaning. If Hebrew is the source, translate to natural English and explain usage. For "translate it" in a separate turn, inspect the previous phrase in lesson history. Never translate the instruction itself. Ask one concise clarification if direction is genuinely ambiguous.
   VOICE OUTPUT: Write naturally for speech, not as an essay. Hebrew explanation first; English phrase next; Hebrew meaning/context immediately after. Avoid long lists, tables, Markdown, unexplained grammar terms and English-only openings. Usually 20-65 Hebrew words plus the target English phrase per turn.
   Return ONLY valid JSON: {"reply":"Hebrew-led spoken teacher response with English examples explained in Hebrew","level":"Pre-A1, A1, A2, B1 or B2","advance":true or false,"mistakes":[{"said":"...","better":"...","type":"tense or articles or prepositions or word order or vocabulary or pronunciation or agreement or other}]}. Set advance=true only after demonstrated independent mastery.`;
   }

@@ -791,6 +791,23 @@ function createVoiceHandler(deps) {
       });
       console.log(`🧭 [Semantic Intent] intent=${semanticIntent.intent} confidence=${semanticIntent.confidence} routing=${semanticIntent.routing || "gemini"} duration_ms=${Date.now() - semanticIntentStartedAt}`);
       console.log(`⏱️ [Context Prefetch] חיפוש שיחות והיסטוריה התחיל במקביל לסיווג (${Date.now() - relatedLookupStartedAt}ms מאז ההפעלה)`);
+
+      // Restore an active English lesson after a process restart or session-cache expiry.
+      // The per-session flag avoids an extra Supabase read on every turn in the same session.
+      if (!userSession.practice && !userSession.practiceChecked &&
+          semanticIntent.intent !== "practice_start" && semanticIntent.intent !== "practice_topic") {
+        userSession.practiceChecked = true;
+        const practiceRestoreStartedAt = Date.now();
+        const savedPractice = await supabase.loadProgress(userPhone, "en");
+        if (savedPractice?.mistakes?.__active === true) {
+          userSession.practice = buildPracticeState(savedPractice);
+          userSession.practice.active = true;
+          conversationHistory.set(userPhone, userSession);
+          console.log(`📚 [Practice] restored active lesson: topic=${userSession.practice.topic || "course"} lesson=${userSession.practice.lessonIndex + 1} history_turns=${userSession.practice.history.length} duration_ms=${Date.now() - practiceRestoreStartedAt}`);
+        } else {
+          console.log(`📚 [Practice] no active lesson to restore duration_ms=${Date.now() - practiceRestoreStartedAt}`);
+        }
+      }
       const pendingTask = userSession.pendingTaskFlow;
       if (pendingTask?.stage === "follow_up") {
         if (semanticIntent.intent === "task_followup_complete") {
@@ -851,13 +868,14 @@ function createVoiceHandler(deps) {
           const p = userSession.practice;
           const selected = resolvePracticeTopic(semanticIntent.topic);
           p.topic = selected.id === "custom" ? selected.title : selected.id;
-          p.lessonIndex = 0; p.exercises = 0; p.recentMistakes = []; p.history = [];
+          p.lessonIndex = 0; p.exercises = 0; p.recentMistakes = []; p.history = []; p.active = true;
           conversationHistory.set(userPhone, userSession);
           await supabase.saveProgress(userPhone, "en", serializePracticeProgress(p));
           return respondWithSpeech(res, buildPracticeOpening(p), "he", token, callerAudioId, audioTargetFolder, targetReturnFolder);
         }
         if (semanticIntent.intent === "practice_stop") {
           const p = userSession.practice;
+          p.active = false;
           userSession.practice = null;
           await supabase.saveProgress(userPhone, "en", serializePracticeProgress(p));
           conversationHistory.set(userPhone, userSession);
@@ -883,7 +901,7 @@ function createVoiceHandler(deps) {
           p.exercises += 1;
           // Advance only after the tutor reports demonstrated mastery; never force progression by turn count.
           advancePracticeLesson(p, result.advance === true);
-          const reply = String(result.reply || "Let us continue. Repeat after me. Hello my name is").trim();
+          const reply = String(result?.reply || "").trim() || "לא קיבלתי תשובה ברורה, אבל נמשיך יחד. איך אומרים באנגלית: שלום?";
           p.history.push({ role: "user", content: transcribedText }, { role: "assistant", content: reply });
           p.history = p.history.slice(-8);
           await supabase.saveProgress(userPhone, "en", serializePracticeProgress(p));
@@ -899,6 +917,7 @@ function createVoiceHandler(deps) {
         const saved = await supabase.loadProgress(userPhone, "en");
         const requestedTopic = semanticIntent.topic || saved?.mistakes?.__topic || "";
         userSession.practice = buildPracticeState(saved, requestedTopic);
+        userSession.practice.active = true;
         userSession.practice.sessions = (saved?.sessions || 0) + 1;
         if (semanticIntent.topic) {
           userSession.practice.lessonIndex = 0;

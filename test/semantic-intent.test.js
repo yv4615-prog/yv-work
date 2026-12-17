@@ -276,6 +276,8 @@ test("English practice restores selected topic and excludes progress metadata fr
   const state = tools.buildPracticeState({
     level: "A1", sessions: 3, lesson_index: 2,
     mistakes: { vocabulary: 4, articles: 1, __topic: "colors", __lesson_exercises: 2,
+      __active: true,
+      __history: [{ role: "user", content: "איך אומרים שלום?" }, { role: "assistant", content: "אומרים Hello – שלום." }],
       __recent_mistakes: [{ said: "blu", better: "blue", type: "pronunciation" }] }
   });
   assert.equal(state.topic, "colors");
@@ -283,9 +285,14 @@ test("English practice restores selected topic and excludes progress metadata fr
   assert.deepEqual(state.mistakeCounts, { vocabulary: 4, articles: 1 });
   assert.equal(state.exercises, 2);
   assert.equal(state.recentMistakes.length, 1);
+  assert.equal(state.active, true);
+  assert.equal(state.history.length, 2);
+  assert.equal(state.history[1].content, "אומרים Hello – שלום.");
   const saved = tools.serializePracticeProgress(state);
   assert.equal(saved.mistakes.__topic, "colors");
   assert.equal(saved.mistakes.__lesson_exercises, 2);
+  assert.equal(saved.mistakes.__active, true);
+  assert.equal(saved.mistakes.__history.length, 2);
   assert.equal(saved.mistakes.vocabulary, 4);
 });
 
