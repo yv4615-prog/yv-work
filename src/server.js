@@ -31,6 +31,7 @@ const { createGeminiClient } = require("./services/ai/gemini");
 const { createAudioService, createYoutubeService } = require("./services/media");
 const { createContextService, createAssistantTools } = require("./services/assistant");
 const { createVoiceHandler } = require("./routes/voice");
+const { createChaimHandler } = require("./routes/chaim");
 const { detectSongIntent, isExplicitSongRequest, parseSongRequest } = require("./utils/song-intent");
 const {
   expandSemanticTokens, resolveProjectReference, createProjectMemoryRecord, createExplicitProjectMemoryRecord, createProjectUpdateMemoryRecord, hasProjectUpdateSignal, mergeProjectMemoryRecord, isVagueProjectReference,
@@ -78,7 +79,7 @@ function isAuthorized(req) {
   );
 }
 app.use((req, res, next) => {
-  if ((req.path === "/" || req.path === "/process-audio") && !isAuthorized(req)) return res.status(403).type("text/plain").send("forbidden");
+  if ((req.path === "/" || req.path === "/process-audio" || req.path === "/chaim") && !isAuthorized(req)) return res.status(403).type("text/plain").send("forbidden");
   next();
 });
 app.use(express.urlencoded({ extended: false, limit: "256kb" }));
@@ -324,6 +325,8 @@ const { handleAudioRequest } = createVoiceHandler({
   audioService, youtubeService, contextService, assistantTools
 });
 
+const handleChaimRequest = createChaimHandler({ axios, geminiClient, model: GEMINI_FAST_MODEL });
+
 // Liveness is intentionally independent of Supabase and safe for frequent platform probes.
 app.get("/live", (_req, res) => res.status(200).json({ ok: true }));
 
@@ -366,6 +369,7 @@ app.get("/health", async (req, res) => {
 });
 app.all("/", handleAudioRequest);
 app.all("/process-audio", handleAudioRequest);
+app.all("/chaim", handleChaimRequest);
 
 const PORT = process.env.PORT || 10000;
 app.listen(PORT, () => {
