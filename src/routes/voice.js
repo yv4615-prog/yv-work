@@ -1768,8 +1768,11 @@ function createVoiceHandler(deps) {
         throw error;
       } finally {
         try {
-          // Persist caller state before releasing the cross-instance lease.
-          await persistCurrentSession(req);
+          // A rejected distributed lease must never persist this instance's possibly stale session.
+          // When distributed locking is disabled, preserve the existing local-session persistence.
+          if (!leaseEnabled || distributedLease) {
+            await persistCurrentSession(req);
+          }
         } finally {
           try {
             if (distributedLease) await supabase.releaseCallerLease(callerPhone, ownerToken);
