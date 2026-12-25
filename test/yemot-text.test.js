@@ -44,3 +44,20 @@ test("empty recording prompt is a short beep file, never a spoken cue or empty r
   assert.equal(res.out, "read=f-/1/pbeep=path_3,,record,/Transcription,,no");
   assert.equal(res.out.includes("מקשיב"), false);
 });
+
+test("empty TTS file is detected by size and text is resent up to two retries", async () => {
+  const { createAudioService } = require("../src/services/media");
+  let calls = 0;
+  const svc = createAudioService({
+    axios: { get: async () => { calls++; return { data: Buffer.alloc(10) }; } },
+    ffmpeg: null, workDir: "/tmp",
+    sanitizeYemotText: (t, n) => String(t || "").slice(0, n || 500),
+    safeErrorMeta: () => ({})
+  });
+  assert.equal(svc.isUsableTtsSize(0), false);
+  assert.equal(svc.isUsableTtsSize(100), false);
+  assert.equal(svc.isUsableTtsSize(5000), true);
+  const result = await svc.generateAndUploadGoogleTts("שלום עולם", "token", "testfile", "1", "he");
+  assert.equal(result, false);
+  assert.equal(calls, 3);
+});

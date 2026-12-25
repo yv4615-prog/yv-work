@@ -100,6 +100,15 @@ function createAudioService({ axios, ffmpeg, workDir, sanitizeYemotText, safeErr
   }
   
   const TTS_CHUNK_CHARS = 180;
+  // An empty/near-empty TTS file must never be played: it sounds like a
+  // broken bot. 8kHz mono WAV is 16KB/sec, so a real short answer is
+  // several KB; anything under these floors is treated as empty and the
+  // text is sent to TTS again (up to two retries) before falling back to
+  // Yemot's own t- voice.
+  const MIN_TTS_MP3_BYTES = 512;
+  const MIN_TTS_WAV_BYTES = 2000;
+  const isUsableTtsSize = (bytes, min = MIN_TTS_WAV_BYTES) =>
+    Number.isFinite(bytes) && bytes >= min;
   
   // Google TTS מקבל טקסט קצר בלבד לכל בקשה, לכן מחלקים לפי מילים
   function chunkTextForTts(text, maxChars = TTS_CHUNK_CHARS) {
@@ -191,8 +200,8 @@ function createAudioService({ axios, ffmpeg, workDir, sanitizeYemotText, safeErr
             timeout: 15000
           });
           googleFetchMs += Date.now() - fetchStartedAt;
-          if (!response.data || response.data.byteLength === 0) {
-            throw new Error(`Google TTS returned an empty audio file for chunk ${i}`);
+          if (!isUsableTtsSize(response.data?.byteLength, MIN_TTS_MP3_BYTES)) {
+            throw new Error(`Google TTS returned an empty audio file for chunk ${i} (${response.data?.byteLength || 0} bytes)`);
           }
           fs.writeFileSync(rawPath, Buffer.from(response.data));
           const convertStartedAt = Date.now();
@@ -218,8 +227,8 @@ function createAudioService({ axios, ffmpeg, workDir, sanitizeYemotText, safeErr
       const stat = fs.statSync(convertedFilePath);
       if (trace?.meta) trace.meta.wav_bytes = stat.size;
       console.log(`📄 [WAV Check] קובץ השמע מוכן | גודל: ${stat.size} bytes`);
-      if (!stat.size || stat.size < 44) {
-        throw new Error(`Converted WAV is empty or invalid (${stat.size} bytes)`);
+      if (!isUsableTtsSize(stat.size)) {
+        throw new Error(`Converted WAV is empty or too small (${stat.size} bytes)`);
       }
   
       console.log("🎙️ [Google-TTS] שלב 3/3: מעלה את הקובץ לימות המשיח...");
@@ -256,6 +265,10 @@ function createAudioService({ axios, ffmpeg, workDir, sanitizeYemotText, safeErr
       if (!uploadRes.data || (!uploadRes.data.path && !uploadRes.data.size)) {
         throw new Error("Yemot did not confirm the uploaded file");
       }
+      const uploadedSize = Number(uploadRes.data.size) || 0;
+      if (uploadedSize && !isUsableTtsSize(uploadedSize)) {
+        throw new Error(`Yemot stored an empty TTS file (${uploadedSize} bytes)`);
+      }
   
       console.log(`✅ [Google-TTS Done] הועלה בהצלחה (${Date.now() - stepStart}ms סה"כ)`);
       return { fileBaseName, folder: targetFolder, cached: false };
@@ -276,12 +289,24 @@ function createAudioService({ axios, ffmpeg, workDir, sanitizeYemotText, safeErr
     }
   }
 
+  async function generateWithRetries(safeText, token, fileBaseName, targetFolder, lang, trace) {
+    // Empty/small TTS file (or any TTS failure): send the text again, up
+    // to two retries. Only after all attempts fail does the caller fall
+    // back to Yemot's t- voice, so an empty file is never played.
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      const result = await generateAndUploadGoogleTtsUncached(safeText, token, fileBaseName, targetFolder, lang, trace);
+      if (result) return result;
+      if (attempt < 3) console.warn(`⚠️ [Google-TTS Retry] ניסיון ${attempt} החזיר קובץ ריק/נכשל; שולח את הטקסט שוב`);
+    }
+    return false;
+  }
+
   async function generateAndUploadGoogleTts(text, token, fileBaseName, targetFolder = "1", lang = "he", trace = null) {
     // Sanitize before cache lookup so stale identity text can neither hit
     // an old cached file nor be synthesized again.
     const safeText = sanitizeYemotText(text);
     if (!safeText || safeText.length > TTS_CACHE_MAX_CHARS) {
-      return generateAndUploadGoogleTtsUncached(safeText, token, fileBaseName, targetFolder, lang, trace);
+      return generateWithRetries(safeText, token, fileBaseName, targetFolder, lang, trace);
     }
     const key = ttsCacheKey(safeText, targetFolder, lang);
     const hit = ttsCacheGet(key);
@@ -291,7 +316,7 @@ function createAudioService({ axios, ffmpeg, workDir, sanitizeYemotText, safeErr
       return { fileBaseName: hit.fileBaseName, folder: hit.folder, cached: true };
     }
     if (ttsInFlight.has(key)) return ttsInFlight.get(key);
-    const pending = generateAndUploadGoogleTtsUncached(safeText, token, fileBaseName, targetFolder, lang, trace)
+    const pending = generateWithRetries(safeText, token, fileBaseName, targetFolder, lang, trace)
       .then((result) => {
         if (result) ttsCacheSet(key, result);
         return result;
@@ -309,6 +334,7 @@ function createAudioService({ axios, ffmpeg, workDir, sanitizeYemotText, safeErr
     convertToYemotWav,
     chunkTextForTts,
     concatWavFiles,
+    isUsableTtsSize,
     generateAndUploadGoogleTts
   };
 }
