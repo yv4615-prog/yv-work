@@ -27,7 +27,7 @@ const { createKeyedQueue, createBoundedTtlMap, createIdempotencyGuard } = requir
 const { resolveConsentAction, parseConsentAnswer } = require("./utils/consent");
 const { sanitizeYemotText } = require("./utils/yemot-text");
 const { createOpenAICompatibleClient } = require("./services/ai/openai-compatible");
-const { createGeminiClient } = require("./services/ai/gemini");
+const { createGeminiClient, toInteractionTools } = require("./services/ai/gemini");
 const { createAudioService } = require("./services/media");
 const { createContextService, createAssistantTools } = require("./services/assistant");
 const { createVoiceHandler } = require("./routes/voice");
@@ -286,6 +286,7 @@ const {
 const geminiClient = createGeminiClient({ post: axios.post.bind(axios) });
 const callGeminiSimple = (model, payload, geminiApiKey, timeoutMs = 12000) =>
   geminiClient.generateContent({ model, payload, apiKey: geminiApiKey, timeoutMs });
+const callGeminiInteraction = (options) => geminiClient.createInteraction(options);
 const contextService = createContextService({
   axios, supabase, safeErrorMeta, rankSemanticMemories, callGeminiSimple,
   fastModel: GEMINI_FAST_MODEL
@@ -312,7 +313,7 @@ const { handleAudioRequest } = createVoiceHandler({
   AI_BUDGET_MS, GEMINI_DEFAULT_MODEL, GEMINI_FAST_MODEL, GEMINI_SMART_MODEL,
   buildCallerAudioId, isTopicRecallQuestion, extractAfterTrigger, extractTopicKeywords,
   checkRateLimit, normalizeText, classifyConversationControl, buildConversationGuidance,
-  callGeminiSimple, actionExecutor, isAuthorized, callerRequestQueue,
+  callGeminiSimple, callGeminiInteraction, toInteractionTools, actionExecutor, isAuthorized, callerRequestQueue,
   audioService, contextService, assistantTools
 });
 

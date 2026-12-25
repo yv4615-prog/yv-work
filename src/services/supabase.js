@@ -298,8 +298,12 @@ async function loadSession(phone) {
     const row = response.data?.[0];
     if (!row) return null;
     if (Date.now() - new Date(row.updated_at).getTime() > SESSION_TTL_MS) return null;
+    const rawHistory = Array.isArray(row.history) ? row.history : [];
+    const meta = rawHistory.find((m) => m && m.role === "meta" && m.interactionId);
     return {
-      history: Array.isArray(row.history) ? row.history : [],
+      history: rawHistory.filter((m) => m && m.role !== "meta"),
+      interactionId: meta?.interactionId || null,
+      interactionAt: meta?.interactionAt || null,
       language: row.language || "he",
       persona: row.persona || "רוני",
       userName: row.user_name ?? null,
@@ -321,7 +325,12 @@ async function saveSession(phone, session) {
       "/bot_sessions",
       {
         phone,
-        history: session.history || [],
+        history: [
+          ...(session.interactionId
+            ? [{ role: "meta", interactionId: session.interactionId, interactionAt: session.interactionAt || null }]
+            : []),
+          ...(session.history || [])
+        ],
         language: session.language || "he",
         persona: session.persona || "רוני",
         user_name: session.userName ?? null,

@@ -35,3 +35,47 @@ test("Gemini adapter rejects invalid model names and missing credentials", async
     /API key/
   );
 });
+
+const { parseInteraction, toInteractionTools } = require("../src/services/ai/gemini");
+
+test("Interactions turn sends only new input with previous id, system and tools", async () => {
+  let captured;
+  const client = createGeminiClient({
+    post: async (...args) => {
+      captured = args;
+      return { data: { id: "int_2", steps: [{ type: "model_output", content: [{ type: "text", text: "בסדר" }] }] } };
+    }
+  });
+  const tools = toInteractionTools([{
+    name: "list_user_tasks", description: "List tasks",
+    parameters: { type: "OBJECT", properties: { q: { type: "STRING" } }, required: [] }
+  }]);
+  const result = await client.createInteraction({
+    model: "gemini-3.5-flash-lite", input: "ומה המשימות שלי",
+    systemInstruction: "אתה רוני", tools, previousInteractionId: "int_1",
+    apiKey: "key", timeoutMs: 9000
+  });
+  assert.equal(result.id, "int_2");
+  assert.equal(result.text, "בסדר");
+  assert.match(captured[0], /\/v1beta\/interactions$/);
+  assert.equal(captured[1].previous_interaction_id, "int_1");
+  assert.equal(captured[1].input, "ומה המשימות שלי");
+  assert.equal(captured[1].system_instruction, "אתה רוני");
+  assert.deepEqual(captured[1].tools[0], {
+    type: "function", name: "list_user_tasks", description: "List tasks",
+    parameters: { type: "object", properties: { q: { type: "string" } }, required: [] }
+  });
+});
+
+test("parseInteraction extracts function calls and legacy output_text", () => {
+  const parsed = parseInteraction({
+    id: "int_3",
+    steps: [
+      { type: "function_call", id: "call_1", name: "create_user_task", arguments: "{\"title\":\"x\"}" },
+      { type: "model_output", content: [{ type: "text", text: "נוצר" }] }
+    ]
+  });
+  assert.deepEqual(parsed.calls, [{ id: "call_1", name: "create_user_task", args: { title: "x" } }]);
+  assert.equal(parsed.text, "נוצר");
+  assert.equal(parseInteraction({ id: "i", output_text: "שלום" }).text, "שלום");
+});
