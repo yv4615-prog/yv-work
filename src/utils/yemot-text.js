@@ -4,6 +4,9 @@ const UNSAFE_YEMOT_CHARS = /[,.?!:;'"״׳`_\-*~#–—&?=<>/()\\[\]{}]/g;
 
 function sanitizeYemotText(text, maxLength = 0) {
   const clean = String(text ?? "")
+    // Old creator identity must never be spoken again, even if an old
+    // conversation chain or cached reply still contains it.
+    .replace(/אבי\s+המזרחי|אב\s+המזרחי/g, "yv ai")
     .replace(/[\r\n]+/g, " ")
     .replace(UNSAFE_YEMOT_CHARS, " ")
     .replace(/\s+/g, " ")

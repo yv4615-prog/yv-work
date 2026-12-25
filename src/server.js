@@ -320,6 +320,13 @@ const { handleAudioRequest } = createVoiceHandler({
 // Liveness is intentionally independent of Supabase and safe for frequent platform probes.
 app.get("/live", (_req, res) => res.status(200).json({ ok: true }));
 
+// Which commit is actually deployed (Render sets RENDER_GIT_COMMIT).
+app.get("/version", (_req, res) => res.status(200).json({
+  ok: true,
+  commit: process.env.RENDER_GIT_COMMIT || null,
+  uptime: Math.round(process.uptime())
+}));
+
 // Readiness keeps Render's existing /health path but caches the DB probe briefly,
 // coalesces concurrent probes, and avoids writing telemetry for health traffic.
 let healthProbe = { checkedAt: 0, database: "not_checked", inFlight: null };

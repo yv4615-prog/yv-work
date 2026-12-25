@@ -268,9 +268,11 @@ function createAudioService({ axios, ffmpeg, workDir, sanitizeYemotText, safeErr
   }
 
   async function generateAndUploadGoogleTts(text, token, fileBaseName, targetFolder = "1", lang = "he", trace = null) {
-    const safeText = String(text || "").trim();
+    // Sanitize before cache lookup so stale identity text can neither hit
+    // an old cached file nor be synthesized again.
+    const safeText = sanitizeYemotText(text);
     if (!safeText || safeText.length > TTS_CACHE_MAX_CHARS) {
-      return generateAndUploadGoogleTtsUncached(text, token, fileBaseName, targetFolder, lang, trace);
+      return generateAndUploadGoogleTtsUncached(safeText, token, fileBaseName, targetFolder, lang, trace);
     }
     const key = ttsCacheKey(safeText, targetFolder, lang);
     const hit = ttsCacheGet(key);
@@ -280,7 +282,7 @@ function createAudioService({ axios, ffmpeg, workDir, sanitizeYemotText, safeErr
       return { fileBaseName: hit.fileBaseName, folder: hit.folder, cached: true };
     }
     if (ttsInFlight.has(key)) return ttsInFlight.get(key);
-    const pending = generateAndUploadGoogleTtsUncached(text, token, fileBaseName, targetFolder, lang, trace)
+    const pending = generateAndUploadGoogleTtsUncached(safeText, token, fileBaseName, targetFolder, lang, trace)
       .then((result) => {
         if (result) ttsCacheSet(key, result);
         return result;

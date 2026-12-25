@@ -21,6 +21,11 @@ test("sanitizeYemotText applies an optional length limit", () => {
   assert.equal(sanitizeYemotText("abc def ghi", 4), "abc");
 });
 
+test("sanitizeYemotText never speaks the old creator identity", () => {
+  assert.equal(sanitizeYemotText("נוצרתי על ידי אבי המזרחי כדי לעזור לך"), "נוצרתי על ידי yv ai כדי לעזור לך");
+  assert.equal(sanitizeYemotText("נוצרתי על ידי אב המזרחי"), "נוצרתי על ידי yv ai");
+});
+
 test("sanitizeYemotText tolerates empty and non-string input", () => {
   assert.equal(sanitizeYemotText(null), "");
   assert.equal(sanitizeYemotText(undefined), "");
