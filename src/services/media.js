@@ -42,8 +42,9 @@ function createAudioService({ axios, ffmpeg, workDir, sanitizeYemotText, safeErr
     console.log("🟣 [Yemot Read] מבקש הקלטה דינמית מהמתקשר (" + clean.length + " תווי הנחיה)");
     // Never send an empty t- prompt: Yemot skips the recording step for
     // "read=t-=path_N" and resends the old recording, looping in silence.
-    // A short spoken cue keeps the read valid and tells the caller to speak.
-    const prompt = "t-" + (clean || "אני מקשיב");
+    // With no spoken prompt, play the short beep file in extension 1
+    // (pbeep.wav) instead of speaking a cue every round.
+    const prompt = clean ? "t-" + clean : "f-/1/pbeep";
     return res.send("read=" + prompt + "=" + safeParam + ",,record,/Transcription,,no");
   }
 
