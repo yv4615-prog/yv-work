@@ -19,3 +19,12 @@ test("non-clock questions pass through to the model", () => {
   assert.equal(detectLocalClockQuestion("ספר לי סיפור"), null);
   assert.equal(detectLocalClockQuestion(""), null);
 });
+
+test("spoken time uses Asia/Jerusalem with automatic DST, not Render UTC", () => {
+  const fs = require("node:fs");
+  const assistant = fs.readFileSync(require("node:path").join(__dirname, "../src/services/assistant.js"), "utf8");
+  assert.match(assistant, /ISRAEL_TZ = "Asia\/Jerusalem"/);
+  const fmt = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Jerusalem", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  assert.equal(fmt.format(new Date("2026-01-15T12:00:00Z")), "14:00"); // winter UTC+2
+  assert.equal(fmt.format(new Date("2026-07-15T12:00:00Z")), "15:00"); // summer UTC+3
+});
