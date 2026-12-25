@@ -109,7 +109,24 @@ function createAudioService({ axios, ffmpeg, workDir, sanitizeYemotText, safeErr
   const MIN_TTS_WAV_BYTES = 2000;
   const isUsableTtsSize = (bytes, min = MIN_TTS_WAV_BYTES) =>
     Number.isFinite(bytes) && bytes >= min;
-  
+  // Google TTS can return a near-silent file instead of an error when it
+  // rate-limits the server IP: a 0.29s silent WAV (4,686 bytes) passed the
+  // size floor and the caller heard only a beep. A usable answer must be
+  // long enough for its text and actually contain speech-level samples.
+  function isUsableTtsWav(buffer, textLength = 0) {
+    if (!Buffer.isBuffer(buffer) || buffer.length < MIN_TTS_WAV_BYTES) return false;
+    const durationSec = buffer.length / 16000; // 8kHz mono 16-bit
+    const minDurationSec = Math.max(0.6, Math.min(10, Number(textLength || 0) * 0.02));
+    if (durationSec < minDurationSec) return false;
+    let maxAbs = 0;
+    for (let i = 44; i + 1 < buffer.length; i += 2) {
+      const sample = Math.abs(buffer.readInt16LE(i));
+      if (sample > maxAbs) maxAbs = sample;
+      if (maxAbs >= 500) return true;
+    }
+    return maxAbs >= 500;
+  }
+
   // Google TTS מקבל טקסט קצר בלבד לכל בקשה, לכן מחלקים לפי מילים
   function chunkTextForTts(text, maxChars = TTS_CHUNK_CHARS) {
     const words = String(text || "").split(/\s+/).filter(Boolean);
@@ -227,8 +244,8 @@ function createAudioService({ axios, ffmpeg, workDir, sanitizeYemotText, safeErr
       const stat = fs.statSync(convertedFilePath);
       if (trace?.meta) trace.meta.wav_bytes = stat.size;
       console.log(`📄 [WAV Check] קובץ השמע מוכן | גודל: ${stat.size} bytes`);
-      if (!isUsableTtsSize(stat.size)) {
-        throw new Error(`Converted WAV is empty or too small (${stat.size} bytes)`);
+      if (!isUsableTtsWav(fs.readFileSync(convertedFilePath), safeText.length)) {
+        throw new Error(`Converted WAV is empty, silent, or too short for its text (${stat.size} bytes, ${safeText.length} chars)`);
       }
   
       console.log("🎙️ [Google-TTS] שלב 3/3: מעלה את הקובץ לימות המשיח...");
@@ -335,6 +352,7 @@ function createAudioService({ axios, ffmpeg, workDir, sanitizeYemotText, safeErr
     chunkTextForTts,
     concatWavFiles,
     isUsableTtsSize,
+    isUsableTtsWav,
     generateAndUploadGoogleTts
   };
 }

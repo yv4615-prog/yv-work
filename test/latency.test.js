@@ -35,14 +35,14 @@ test("TTS cache reuses uploaded file for repeated short answer", async () => {
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "roni-tts-"));
   let gets = 0, posts = 0;
   const axios = {
-    get: async () => { gets++; return { data: Buffer.from("mp3") }; },
-    post: async () => { posts++; return { data: { messageCode: "0", size: 100, path: "x" } }; }
+    get: async () => { gets++; return { data: Buffer.alloc(4096, 7) }; },
+    post: async () => { posts++; return { data: { messageCode: "0", size: 160000, path: "x" } }; }
   };
   const ffmpeg = () => {
     const chain = {};
     for (const m of ["noVideo","audioCodec","audioChannels","audioFrequency","format","input","inputOptions","outputOptions"]) chain[m] = () => chain;
     chain.on = (event, cb) => { if (event === "end") chain._end = cb; return chain; };
-    chain.save = (out) => { fs.writeFileSync(out, Buffer.alloc(100)); chain._end && chain._end(); };
+    chain.save = (out) => { const wav = Buffer.alloc(160000); for (let i = 44; i + 1 < wav.length; i += 2) wav.writeInt16LE(4000, i); fs.writeFileSync(out, wav); chain._end && chain._end(); };
     return chain;
   };
   const svc = createAudioService({ axios, ffmpeg, workDir, sanitizeYemotText: (t) => t, safeErrorMeta: () => ({}) });
