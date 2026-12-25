@@ -222,35 +222,20 @@ function createAssistantTools(deps) {
   
   // מזהה ביטוי גם כשהתמלול טעה באות אחת (במילים של 4 אותיות ומעלה)
   function detectSearchIntent(norm) {
+    // Search only on an explicit request to search/check online. Current
+    // information alone never triggers a search.
     const explicitPhrases = [
-      "חפש", "תחפש", "חפשי", "חפשו", "תבדוק באינטרנט", "בדוק באינטרנט",
-      "תבדוק ברשת", "בדוק ברשת", "תברר באינטרנט", "תברר לי", "תבדוק לי",
-      "חפש לי", "תמצא באינטרנט", "תעשה חיפוש", "תבצע חיפוש",
-      "search online", "search the web", "look up"
+      "חפש באינטרנט", "חפש לי באינטרנט", "תחפש באינטרנט", "תחפש לי באינטרנט",
+      "חפשי באינטרנט", "חפשו באינטרנט", "בדוק באינטרנט", "תבדוק באינטרנט",
+      "בדוק לי באינטרנט", "תבדוק לי באינטרנט", "חפש ברשת", "תחפש ברשת",
+      "בדוק ברשת", "תבדוק ברשת", "חפש בגוגל", "תחפש בגוגל", "בדוק בגוגל",
+      "תבדוק בגוגל", "חיפוש באינטרנט", "search online", "search the web",
+      "check online", "look it up online", "google it"
     ];
     const explicit = explicitPhrases.find((phrase) => fuzzyIncludes(norm, normalizeText(phrase)));
-    if (explicit) return { reason: "explicit_request", trigger: explicit };
-  
-    const context = (config.searchContextTriggers || []).find((phrase) =>
-      fuzzyIncludes(norm, normalizeText(phrase))
-    );
-    if (context) return { reason: "current_context", trigger: context };
-  
-    const freshnessCues = [
-      "עכשיו", "כרגע", "ממש לאחרונה", "לאחרונה", "היום", "אתמול",
-      "השבוע", "בימים האחרונים", "נכון לעכשיו", "עדכני", "עדכנית",
-      "הכי חדש", "החדש ביותר", "החדשה ביותר", "האחרון", "האחרונה",
-      "יצא לאחרונה", "מהדורה חדשה", "בזמן האחרון", "בזמן אמת"
-    ];
-    const topicCues = [
-      "כדורגל", "כדורסל", "משחק", "קבוצה", "ניצח", "ניצחה", "גולים",
-      "תוצאה", "ליגה", "טבלה", "שחקן", "חדשות", "אירוע", "הכריז",
-      "עדכון", "גרסה", "השקה", "יצא", "מחיר", "עולה", "מניה", "דולר",
-      "יורו", "מזג אוויר", "פקקים", "רכבת", "טיסה"
-    ];
-    const freshness = freshnessCues.find((phrase) => fuzzyIncludes(norm, normalizeText(phrase)));
-    const topic = topicCues.find((phrase) => fuzzyIncludes(norm, normalizeText(phrase)));  if (freshness && topic) return { reason: "freshness_plus_topic", trigger: `${freshness} + ${topic}` };
-    return null;}
+    if (explicit) return { reason: "explicit_online_request", trigger: explicit };
+    return null;
+  }
   function fuzzyIncludes(norm, phrase) {
     if (norm.includes(phrase)) return true;  const words = norm.split(" ").filter(Boolean);
     const target = phrase.split(" ").filter(Boolean);
@@ -406,7 +391,7 @@ function createAssistantTools(deps) {
   // שולח תשובה קולית בשפה שנבחרה, עם נפילה לקול של ימות המשיח אם יש כשל
   async function respondWithSpeech(res, text, lang, token, fileBaseName, targetFolder, returnFolder) {
     const ok = await generateAndUploadGoogleTts(text, token, fileBaseName, targetFolder, lang);
-    if (ok) return sendYemotFileResponse(res, targetFolder, fileBaseName, returnFolder);
+    if (ok) return sendYemotFileResponse(res, ok.folder || targetFolder, ok.fileBaseName || fileBaseName, returnFolder);
     return sendYemotTtsResponse(res, text, returnFolder);
   }
   

@@ -4,9 +4,33 @@ const fs = require("fs");
 const path = require("path");
 const { spawn } = require("child_process");
 const FormData = require("form-data");
+const crypto = require("crypto");
 
 function createAudioService({ axios, ffmpeg, workDir, sanitizeYemotText, safeErrorMeta }) {
   const WORK_DIR = workDir;
+  // Short repeated answers/greetings reuse the already-uploaded Yemot file:
+  // no Google TTS, ffmpeg, or upload on a hit. Bounded + TTL so stale audio
+  // (deleted on Yemot) is regenerated. Key is a hash; text is never stored.
+  const TTS_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+  const TTS_CACHE_MAX = 100;
+  const TTS_CACHE_MAX_CHARS = 300;
+  const ttsCache = new Map();
+  const ttsInFlight = new Map();
+  function ttsCacheKey(text, targetFolder, lang) {
+    return crypto.createHash("sha256").update(`${lang}\n${targetFolder}\n${text}`).digest("hex");
+  }
+  function ttsCacheGet(key) {
+    const hit = ttsCache.get(key);
+    if (!hit) return null;
+    if (Date.now() - hit.at > TTS_CACHE_TTL_MS) { ttsCache.delete(key); return null; }
+    ttsCache.delete(key); ttsCache.set(key, hit); // LRU touch
+    return hit;
+  }
+  function ttsCacheSet(key, value) {
+    ttsCache.delete(key);
+    ttsCache.set(key, { ...value, at: Date.now() });
+    while (ttsCache.size > TTS_CACHE_MAX) ttsCache.delete(ttsCache.keys().next().value);
+  }
   function sendYemotReadResponse(res, text) {
     const clean = sanitizeYemotText(text, 500);
     res.set("Content-Type", "text/plain; charset=utf-8");
@@ -117,7 +141,7 @@ function createAudioService({ axios, ffmpeg, workDir, sanitizeYemotText, safeErr
     });
   }
   
-  async function generateAndUploadGoogleTts(text, token, fileBaseName, targetFolder = "1", lang = "he", trace = null) {
+  async function generateAndUploadGoogleTtsUncached(text, token, fileBaseName, targetFolder = "1", lang = "he", trace = null) {
     const stepStart = Date.now();
     const uniqueId = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const convertedFilePath = path.join(WORK_DIR, `temp_converted_${fileBaseName}_${uniqueId}.wav`);
@@ -225,7 +249,7 @@ function createAudioService({ axios, ffmpeg, workDir, sanitizeYemotText, safeErr
       }
   
       console.log(`✅ [Google-TTS Done] הועלה בהצלחה (${Date.now() - stepStart}ms סה"כ)`);
-      return true;
+      return { fileBaseName, folder: targetFolder, cached: false };
     } catch (err) {
       trace?.record("tts_failure", Date.now() - stepStart, "error", {
         http_status: err?.response?.status || null, code: err?.code || null, name: err?.name || "Error"
@@ -241,6 +265,29 @@ function createAudioService({ axios, ffmpeg, workDir, sanitizeYemotText, safeErr
         }
       }
     }
+  }
+
+  async function generateAndUploadGoogleTts(text, token, fileBaseName, targetFolder = "1", lang = "he", trace = null) {
+    const safeText = String(text || "").trim();
+    if (!safeText || safeText.length > TTS_CACHE_MAX_CHARS) {
+      return generateAndUploadGoogleTtsUncached(text, token, fileBaseName, targetFolder, lang, trace);
+    }
+    const key = ttsCacheKey(safeText, targetFolder, lang);
+    const hit = ttsCacheGet(key);
+    if (hit) {
+      trace?.record("tts_cache", 0, "hit", { text_chars: safeText.length });
+      console.log("⚡ [TTS Cache] תשובה חוזרת מהמטמון, בלי יצירה והעלאה");
+      return { fileBaseName: hit.fileBaseName, folder: hit.folder, cached: true };
+    }
+    if (ttsInFlight.has(key)) return ttsInFlight.get(key);
+    const pending = generateAndUploadGoogleTtsUncached(text, token, fileBaseName, targetFolder, lang, trace)
+      .then((result) => {
+        if (result) ttsCacheSet(key, result);
+        return result;
+      })
+      .finally(() => ttsInFlight.delete(key));
+    ttsInFlight.set(key, pending);
+    return pending;
   }
 
   return {

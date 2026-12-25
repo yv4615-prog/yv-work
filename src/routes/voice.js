@@ -1,6 +1,7 @@
 "use strict";
 
 const { detectSpeechLanguage } = require("../utils/speech-language");
+const { routeModel } = require("../utils/model-routing");
 
 // Returns the current hour in Israel time for context-aware greetings.
 function israelParts() {
@@ -195,6 +196,7 @@ function createVoiceHandler(deps) {
             userCity: savedSession.userCity,
             interactionId: savedSession.interactionId || null,
             interactionAt: savedSession.interactionAt || null,
+            interactionModel: savedSession.interactionModel || null,
             isAdminAuthenticated: false,
             awaitingAdminPassword: false
           }
@@ -210,6 +212,7 @@ function createVoiceHandler(deps) {
             userCity: null,
             interactionId: null,
             interactionAt: null,
+            interactionModel: null,
             isAdminAuthenticated: false,
             awaitingAdminPassword: false
           });    if (userSession.isAdminAuthenticated && (!userSession.adminExpiresAt || Date.now() >= userSession.adminExpiresAt)) {
@@ -263,8 +266,7 @@ function createVoiceHandler(deps) {
   
         // בקשת ההקלטה הראשונה בכל שיחה נוצרת כאן, ולא בהגדרת api_000 בשלוחה.
         // אין ניגשים להיסטוריה לפני שהמתקשר אישר עיבוד ושמירת נתונים.
-        const consentStatusBeforeRecording = await supabase.getConsent(userPhone);
-        if (consentStatusBeforeRecording !== "accepted") {
+        if (consentAtStart !== "accepted") {
           consentPending.set(userPhone, Date.now());
           return sendYemotReadResponse(res, CONSENT_QUESTION);
         }
@@ -493,10 +495,8 @@ function createVoiceHandler(deps) {
         return sendYemotTtsResponse(res, emergency, targetReturnFolder);
       }
   
-      const consentRecheckStartedAt = Date.now();
-      let consentStatus = await supabase.getConsent(userPhone);
-      recordPhase("consent_recheck", consentRecheckStartedAt, consentStatus ? "ok" : "unknown", { consent_state: consentStatus || "unknown" });
-      console.log(`⏱️ [Consent Timing] בדיקה חוזרת לפני עיבוד: ${Date.now() - consentRecheckStartedAt}ms`);
+      // One consent check per request (preflight, parallel with download).
+      const consentStatus = consentAtStart;
       if (consentStatus === "withdrawal_pending") {
         // Recover an interrupted self-deletion on the next contact. Never ask for
         // fresh consent while deletion is only partially complete.
@@ -1132,7 +1132,14 @@ function createVoiceHandler(deps) {
   
       if (geminiKeys.length > 0) {
         const GEMINI_ALLOWED_MODELS = [...new Set([GEMINI_DEFAULT_MODEL, GEMINI_FAST_MODEL, GEMINI_SMART_MODEL])];
-        const effectiveModel = GEMINI_ALLOWED_MODELS.includes(settings.primary_model) ? settings.primary_model : GEMINI_DEFAULT_MODEL;
+        // Admin override wins; otherwise route: fast for simple, smart for complex.
+        const routed = routeModel({
+          text: transcribedText, deep: isDeepRequested, profile: isProfileRequested,
+          summary: isSummaryRequested, recall: isRecallRequested,
+          fastModel: GEMINI_FAST_MODEL, smartModel: GEMINI_SMART_MODEL
+        });
+        const effectiveModel = GEMINI_ALLOWED_MODELS.includes(settings.primary_model) ? settings.primary_model : routed.model;
+        console.log(`🧭 [Model Routing] ${effectiveModel} (${GEMINI_ALLOWED_MODELS.includes(settings.primary_model) ? "admin override" : routed.tier})`);
         const searchModel = process.env.GEMINI_SEARCH_MODEL || effectiveModel;
         // History lives in Google's Interactions chain; it is never resent.
         // Grounding gets only the current question (context is in the system instruction).
@@ -1227,7 +1234,8 @@ function createVoiceHandler(deps) {
             const mStart = Date.now();
             // A chain older than the session TTL is treated as expired.
             let previousId = userSession.interactionId && userSession.interactionAt &&
-              Date.now() - userSession.interactionAt <= 10 * 60 * 1000
+              Date.now() - userSession.interactionAt <= 10 * 60 * 1000 &&
+              (!userSession.interactionModel || userSession.interactionModel === effectiveModel)
               ? userSession.interactionId : null;
             let input = previousId ? transcribedText : seedInput();
             let reseeded = false;
@@ -1265,6 +1273,7 @@ function createVoiceHandler(deps) {
                   previousId = interaction.id;
                   userSession.interactionId = interaction.id;
                   userSession.interactionAt = Date.now();
+                  userSession.interactionModel = effectiveModel;
                 }
                 if (!interaction.calls.length) {
                   if (interaction.text) {
@@ -1424,12 +1433,15 @@ function createVoiceHandler(deps) {
       recordPhase("answer_ready", reqStart, "ok", { model: usedModelName, answer_chars: finalAnswerText.length });
       console.log(`💬 [Answer Ready] מודל: ${usedModelName} | אורך: ${finalAnswerText.length} תווים | זמן ביניים: ${Date.now() - reqStart}ms`);
   
-      // Start durable conversation logging now, but overlap it with TTS generation.
-      // We still await the write before returning the playback command, preserving persistence.
+      // Conversation logging runs in the background (one retry) and never
+      // delays playback. In-memory history already holds the turn.
       const conversationSaveStartedAt = Date.now();
       const conversationSavePromise = Promise.resolve().then(() => supabase.logConversation(
         userPhone, transcribedText, finalAnswerText, usedModelName, userSession.userName, userSession.userCity
-      )).then((saved) => {
+      )).then(async (saved) => {
+        if (saved === false) {
+          saved = await supabase.logConversation(userPhone, transcribedText, finalAnswerText, usedModelName, userSession.userName, userSession.userCity).catch(() => false);
+        }
         recordPhase("conversation_persist", conversationSaveStartedAt, saved === false ? "error" : "ok");
         if (saved === false) {
           console.error("❌ [Conversation Memory] שמירת השיחה נכשלה; יש לבדוק את חיבור Supabase והרשאות conversation_logs");
@@ -1615,12 +1627,10 @@ function createVoiceHandler(deps) {
         text_chars: finalAnswerText.length, language: userSession.language === "en" ? "en" : "he"
       });
       if (trace?.meta) trace.meta.tts_success = Boolean(ttsSuccess);
-      // Do not send playback until the conversation write has settled, but let it overlap TTS.
-      await conversationSavePromise;
-      console.log(`⏱️ [Conversation Memory] שמירת השיחה הסתיימה בתוך ${Date.now() - conversationSaveStartedAt}ms (במקביל ל-TTS)`);
+      void conversationSavePromise; // background; playback is not blocked on it
       if (ttsSuccess) {
         console.log(`🏁 [Request Complete] קובץ TTS מוכן עבור [caller] תוך ${Date.now() - reqStart}ms`);
-        return sendYemotFileResponse(res, audioTargetFolder, callerAudioId, targetReturnFolder);
+        return sendYemotFileResponse(res, ttsSuccess.folder || audioTargetFolder, ttsSuccess.fileBaseName || callerAudioId, targetReturnFolder);
       }
   
       console.warn("⚠️ [TTS Fallback] נופל להקראת טקסט רגילה עבור [caller]");
@@ -1634,21 +1644,38 @@ function createVoiceHandler(deps) {
     }
   };
   
-  // שמירה אחרי כל בקשה (לא חוסמת את התשובה לימות המשיח)
-  async function persistCurrentSession(req) {
-    const persistStartedAt = Date.now();
+  // Session persistence runs in the background after the response, serialized
+  // per caller so an older snapshot can never overwrite a newer one, with one
+  // retry. It never blocks playback or the caller's next request.
+  const sessionPersistChains = new Map();
+  function persistCurrentSession(req) {
     const params = { ...(req.query || {}), ...(req.body || {}) };
     const phone = normalizePhone(params.ApiPhone || params.phone);
     if (!phone) return;
     const session = conversationHistory.get(phone);
     if (!session || !session.consented) return;
-    const saved = await supabase.saveSession(phone, session);
-    req.performanceTrace?.record("session_persist", Date.now() - persistStartedAt, saved === false ? "error" : "ok");
-    if (saved === false) {
-      console.error("❌ [Session Memory] שמירת הסשן נכשלה ב-Supabase");
-    }
+    const snapshot = {
+      history: Array.isArray(session.history) ? session.history.slice() : [],
+      language: session.language, persona: session.persona,
+      userName: session.userName, userCity: session.userCity,
+      blockedAttempts: session.blockedAttempts, pendingTaskFlow: session.pendingTaskFlow,
+      interactionId: session.interactionId, interactionAt: session.interactionAt,
+      interactionModel: session.interactionModel
+    };
+    const persistStartedAt = Date.now();
+    const previous = sessionPersistChains.get(phone) || Promise.resolve();
+    const chain = previous.catch(() => {}).then(async () => {
+      let saved = await supabase.saveSession(phone, snapshot).catch(() => false);
+      if (saved === false) saved = await supabase.saveSession(phone, snapshot).catch(() => false);
+      req.performanceTrace?.record("session_persist", Date.now() - persistStartedAt, saved === false ? "error" : "ok");
+      if (saved === false) console.error("❌ [Session Memory] שמירת הסשן נכשלה ב-Supabase גם בניסיון חוזר");
+    });
+    sessionPersistChains.set(phone, chain);
+    void chain.finally(() => {
+      if (sessionPersistChains.get(phone) === chain) sessionPersistChains.delete(phone);
+    });
   }
-  
+
   // אימות חוזר בתוך ה-handler כהגנה נוספת.
   // בקשות של אותו מספר נכנסות לתור אחד: מונע דריסת session, consentPending ונתוני מנהל.
   const handleAudioRequest = async (req, res) => {
@@ -1661,7 +1688,7 @@ function createVoiceHandler(deps) {
     const callerPhone = normalizePhone(params.ApiPhone || params.phone);
     if (!callerPhone) {
       try { return await handleAudioRequestCore(req, res); }
-      finally { await persistCurrentSession(req); }
+      finally { persistCurrentSession(req); }
     }
   
     const queuedAt = Date.now();
@@ -1670,7 +1697,7 @@ function createVoiceHandler(deps) {
       try {
         return await handleAudioRequestCore(req, res);
       } finally {
-        await persistCurrentSession(req);
+        persistCurrentSession(req);
       }
     });
   

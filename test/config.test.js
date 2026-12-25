@@ -12,7 +12,6 @@ test("configuration exports the expected Hebrew conversation triggers", () => {
     "adminLoginTriggers",
     "adminLogoutTriggers",
     "searchKeywords",
-    "searchContextTriggers",
     "resetTriggers",
     "selfDeleteTriggers",
     "blockedKeywords"

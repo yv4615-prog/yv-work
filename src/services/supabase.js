@@ -304,6 +304,7 @@ async function loadSession(phone) {
       history: rawHistory.filter((m) => m && m.role !== "meta"),
       interactionId: meta?.interactionId || null,
       interactionAt: meta?.interactionAt || null,
+      interactionModel: meta?.interactionModel || null,
       language: row.language || "he",
       persona: row.persona || "רוני",
       userName: row.user_name ?? null,
@@ -327,7 +328,7 @@ async function saveSession(phone, session) {
         phone,
         history: [
           ...(session.interactionId
-            ? [{ role: "meta", interactionId: session.interactionId, interactionAt: session.interactionAt || null }]
+            ? [{ role: "meta", interactionId: session.interactionId, interactionAt: session.interactionAt || null, interactionModel: session.interactionModel || null }]
             : []),
           ...(session.history || [])
         ],
