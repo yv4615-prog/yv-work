@@ -31,17 +31,23 @@ function createAudioService({ axios, ffmpeg, workDir, sanitizeYemotText, safeErr
     ttsCache.set(key, { ...value, at: Date.now() });
     while (ttsCache.size > TTS_CACHE_MAX) ttsCache.delete(ttsCache.keys().next().value);
   }
-  function sendYemotReadResponse(res, text) {
+  function sendYemotReadResponse(res, text, paramName = "path") {
     const clean = sanitizeYemotText(text, 500);
+    // Yemot will not record again into a parameter already present in the
+    // request, so each round in the same call needs a fresh parameter name
+    // (path, path_2, path_3, ...). A fixed name made follow-up recordings
+    // in the same call come back empty.
+    const safeParam = /^path(_\d+)?$/.test(String(paramName || "")) ? String(paramName) : "path";
     res.set("Content-Type", "text/plain; charset=utf-8");
     console.log("🟣 [Yemot Read] מבקש הקלטה דינמית מהמתקשר (" + clean.length + " תווי הנחיה)");
     // Empty prompt preserves the recording step without speaking "אני מקשיב".
     const prompt = clean ? "t-" + clean : "t-";
-    return res.send("read=" + prompt + "=path,,record,/Transcription,,no");
+    return res.send("read=" + prompt + "=" + safeParam + ",,record,/Transcription,,no");
   }
-  
+
   function sendYemotTtsResponse(res, text, returnFolder = "1") {
-    const clean = sanitizeYemotText(text);
+    // Never return an empty spoken answer: silence reads as a broken bot.
+    const clean = sanitizeYemotText(text) || "לא שמעתי טוב אפשר לחזור על זה";
     res.set("Content-Type", "text/plain; charset=utf-8");
     console.log(`🟡 [Response TTS] תשובת TTS נשלחת (תיקייה /${returnFolder}, ${clean.length} תווים)`);
     return res.send(`id_list_message=t-${clean}&go_to_folder=/${returnFolder}`);

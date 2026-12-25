@@ -116,7 +116,20 @@ function createVoiceHandler(deps) {
   
       // ההקלטה נשלפת רק מהנתיב שימות המשיח שלחה בבקשה, בלי ניסיונות בתיקיות אחרות
       // ימות המשיח שולחת את הנתיב לפעמים בלי ivr2: (למשל /Transcription/123.wav). מנרמלים לפני הבדיקה
-      const rawSentPath = [params.path, params.Path, params.ApiPath].map((v) => String(v || "").trim()).find(Boolean) || "";
+      // Recording parameter rotates per round (path, path_2, path_3, ...):
+      // Yemot will not record again into a name already present in the
+      // request, so a fixed name loses every follow-up recording in a call.
+      const recordingParamKeys = Object.keys(params)
+        .filter((key) => /^path(_\d+)?$/.test(key))
+        .sort((a, b) => (parseInt(a.slice(5), 10) || 1) - (parseInt(b.slice(5), 10) || 1));
+      const highestRecordingRound = recordingParamKeys.length
+        ? (parseInt(recordingParamKeys[recordingParamKeys.length - 1].slice(5), 10) || 1)
+        : 0;
+      const nextRecordingParam = highestRecordingRound <= 1 ? "path_2" : `path_${highestRecordingRound + 1}`;
+      const latestRecordingValue = recordingParamKeys.length
+        ? params[recordingParamKeys[recordingParamKeys.length - 1]]
+        : "";
+      const rawSentPath = [latestRecordingValue, params.Path, params.ApiPath].map((v) => String(v || "").trim()).find(Boolean) || "";
       const normalizedSentPath = rawSentPath.startsWith("ivr2:")
         ? rawSentPath
         : rawSentPath.startsWith("/") ? `ivr2:${rawSentPath}` : rawSentPath ? `ivr2:/${rawSentPath}` : "";
@@ -130,9 +143,11 @@ function createVoiceHandler(deps) {
       if (callId && sentRecordingPath) {
         const requestKey = `${callId}:${sentRecordingPath}`;
         if (!processedCalls.claim(userPhone, requestKey)) {
-          console.log("🔁 [Duplicate Recording] אותה הקלטה התקבלה שוב; הבקשה החוזרת נדחתה");
-          res.set("Content-Type", "text/plain; charset=utf-8");
-          return res.send(`go_to_folder=/${targetReturnFolder}`);
+          // Same recording again (re-entry after an answer resends the old
+          // path): never answer empty. Ask for the next recording under a
+          // fresh parameter name so Yemot actually records it.
+          console.log("🔁 [Duplicate Recording] אותה הקלטה התקבלה שוב; מבקש הקלטה חדשה בשם פרמטר חדש");
+          return sendYemotReadResponse(res, "", nextRecordingParam);
         }
       }
   
@@ -268,7 +283,7 @@ function createVoiceHandler(deps) {
         // אין ניגשים להיסטוריה לפני שהמתקשר אישר עיבוד ושמירת נתונים.
         if (consentAtStart !== "accepted") {
           consentPending.set(userPhone, Date.now());
-          return sendYemotReadResponse(res, CONSENT_QUESTION);
+          return sendYemotReadResponse(res, CONSENT_QUESTION, nextRecordingParam);
         }
   
         const currentCallKey = String(callId || "");
@@ -279,7 +294,7 @@ function createVoiceHandler(deps) {
         // בתוך אותה שיחת טלפון לא מברכים שוב אחרי כל הודעה — רק מבקשים להמשיך לדבר.
         if (!isNewCall) {
           conversationHistory.set(userPhone, userSession);
-          return sendYemotReadResponse(res, "");
+          return sendYemotReadResponse(res, "", nextRecordingParam);
         }
   
         userSession.lastPromptCallId = currentCallKey || null;
@@ -384,7 +399,7 @@ function createVoiceHandler(deps) {
         }
   
         conversationHistory.set(userPhone, userSession);
-        return sendYemotReadResponse(res, openingPrompt);
+        return sendYemotReadResponse(res, openingPrompt, nextRecordingParam);
       }
   
       let transcribedText = "";
