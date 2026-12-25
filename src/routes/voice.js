@@ -2,6 +2,7 @@
 
 const { detectSpeechLanguage } = require("../utils/speech-language");
 const { routeModel } = require("../utils/model-routing");
+const { detectLocalClockQuestion } = require("../utils/local-clock");
 
 // Returns the current hour in Israel time for context-aware greetings.
 function israelParts() {
@@ -528,6 +529,13 @@ function createVoiceHandler(deps) {
         return sendYemotTtsResponse(res, emergency, targetReturnFolder);
       }
   
+      // Clock questions are answered locally, before consent/practice/model:
+      // they store nothing and must never fail on a model key or quota.
+      const localClock = detectLocalClockQuestion(normalizedTranscription);
+      if (localClock === "time") return sendYemotTtsResponse(res, spokenTimeNow(), targetReturnFolder);
+      if (localClock === "date") return sendYemotTtsResponse(res, spokenDateNow(), targetReturnFolder);
+      if (localClock === "weekday") return sendYemotTtsResponse(res, spokenWeekdayNow(), targetReturnFolder);
+
       // One consent check per request (preflight, parallel with download).
       const consentStatus = consentAtStart;
       if (consentStatus === "withdrawal_pending") {
@@ -902,18 +910,6 @@ function createVoiceHandler(deps) {
         return sendYemotTtsResponse(res, `אתה בשיעור ${(saved.lesson_index || 0) + 1}, ${lessonName}. ${summarizeProgress(saved.level, saved.mistakes || {})}`, targetReturnFolder);
       }
   
-      // ---- שעה, תאריך ויום: מחושבים בשרת לפי שעון ישראל, בלי לקרוא למודל ----
-      const shortQuestion = normalizedTranscription.split(" ").filter(Boolean).length <= 5;
-      if (shortQuestion && containsAnyPhrase(normalizedTranscription, ["מה השעה", "כמה השעה", "מה הזמן", "מה השעה עכשיו", "כמה השעה עכשיו"])) {
-        return sendYemotTtsResponse(res, spokenTimeNow(), targetReturnFolder);
-      }
-      if (shortQuestion && containsAnyPhrase(normalizedTranscription, ["מה התאריך", "איזה תאריך", "מה התאריך היום", "מה היום בתאריך"])) {
-        return sendYemotTtsResponse(res, spokenDateNow(), targetReturnFolder);
-      }
-      if (shortQuestion && containsAnyPhrase(normalizedTranscription, ["איזה יום היום", "איזה יום זה", "מה היום", "מה יום היום"])) {
-        return sendYemotTtsResponse(res, spokenWeekdayNow(), targetReturnFolder);
-      }
-  
       // ---- מזג אוויר לפי העיר השמורה, או עיר שנאמרה באותה בקשה ----
       if (config.weatherTriggers.some((t) => normalizedTranscription.includes(t))) {
         const cityMatch = normalizedTranscription.match(/(?:מזג (?:ה)?אוויר|מזג אויר) ב(.+)$/);
@@ -1256,7 +1252,7 @@ function createVoiceHandler(deps) {
             .join("\n");
           return `הקשר מהשיחה עד עכשיו (לצורך המשכיות בלבד):\n${transcript}\n\nהמשתמש אומר עכשיו: ${transcribedText}`;
         };
-        const generateWithGemini = async () => {
+        const generateWithGeminiOnce = async (model) => {
           const availableActionTools = toInteractionTools(
             searchContext ? TOOL_DECLARATIONS.filter((tool) => tool.name !== "web_search") : TOOL_DECLARATIONS
           );
@@ -1268,12 +1264,12 @@ function createVoiceHandler(deps) {
             // A chain older than the session TTL is treated as expired.
             let previousId = userSession.interactionId && userSession.interactionAt &&
               Date.now() - userSession.interactionAt <= 10 * 60 * 1000 &&
-              (!userSession.interactionModel || userSession.interactionModel === effectiveModel)
+              (!userSession.interactionModel || userSession.interactionModel === model)
               ? userSession.interactionId : null;
             let input = previousId ? transcribedText : seedInput();
             let reseeded = false;
             try {
-              console.log(`🤖 [Gemini] מנסה ${effectiveModel} עם Interactions (${previousId ? "המשך שיחה" : "שיחה חדשה"}, מפתח #${k + 1})...`);
+              console.log(`🤖 [Gemini] מנסה ${model} עם Interactions (${previousId ? "המשך שיחה" : "שיחה חדשה"}, מפתח #${k + 1})...`);
               let toolCallsExecuted = 0;
               let actionFailed = false;
               const executedActionSignatures = new Set();
@@ -1281,7 +1277,7 @@ function createVoiceHandler(deps) {
                 let interaction;
                 try {
                   interaction = await callGeminiInteraction({
-                    model: effectiveModel,
+                    model: model,
                     input,
                     systemInstruction: actionInstruction,
                     tools: availableActionTools,
@@ -1306,14 +1302,14 @@ function createVoiceHandler(deps) {
                   previousId = interaction.id;
                   userSession.interactionId = interaction.id;
                   userSession.interactionAt = Date.now();
-                  userSession.interactionModel = effectiveModel;
+                  userSession.interactionModel = model;
                 }
                 if (!interaction.calls.length) {
                   if (interaction.text) {
                     finalAnswerText = interaction.text;
-                    usedModelName = `gemini (${effectiveModel}, Interactions)`;
+                    usedModelName = `gemini (${model}, Interactions)`;
                     recordPhase("gemini_action_mode", mStart, "ok", {
-                      model: effectiveModel, tool_calls: toolCallsExecuted,
+                      model: model, tool_calls: toolCallsExecuted,
                       response_chars: interaction.text.length, attempt: k + 1
                     });
                     console.log(`✅ [Gemini Interactions] הצליח תוך ${Date.now() - mStart}ms | כלים: ${toolCallsExecuted}`);
@@ -1323,7 +1319,7 @@ function createVoiceHandler(deps) {
                 }
                 if (toolCallsExecuted >= 4) {
                   finalAnswerText = "ביצעתי את מספר הפעולות המרבי בשיחה הזאת כדי למנוע פעולות לא צפויות. אפשר להמשיך בבקשה נוספת";
-                  usedModelName = `gemini (${effectiveModel}, Interactions limit)`;
+                  usedModelName = `gemini (${model}, Interactions limit)`;
                   return true;
                 }
                 const functionResults = [];
@@ -1356,18 +1352,31 @@ function createVoiceHandler(deps) {
               }
               if (actionFailed && !finalAnswerText) {
                 finalAnswerText = "ניסיתי לבצע את הפעולה אבל היא נכשלה. אפשר לנסות שוב בעוד רגע";
-                usedModelName = `gemini (${effectiveModel}, Interactions)`;
+                usedModelName = `gemini (${model}, Interactions)`;
                 return true;
               }
             } catch (err) {
               recordPhase("gemini_action_mode", mStart, "error", {
-                model: effectiveModel, attempt: k + 1, http_status: err?.response?.status || null, code: err?.code || null
+                model: model, attempt: k + 1, http_status: err?.response?.status || null, code: err?.code || null
               });
               console.warn(`⚠️ [Gemini Interactions] נכשל במפתח #${k + 1} (${Date.now() - mStart}ms):`, safeErrorMeta(err));
               // A different key cannot continue this chain; reseed next key.
               userSession.interactionId = null;
               userSession.interactionAt = null;
             }
+          }
+          return false;
+        };
+
+        const generateWithGemini = async () => {
+          if (await generateWithGeminiOnce(effectiveModel)) return true;
+          // A quota/key failure on one tier must not become "temporary fault":
+          // retry once on the other tier before giving up.
+          const alternate = effectiveModel === GEMINI_SMART_MODEL ? GEMINI_FAST_MODEL : GEMINI_SMART_MODEL;
+          if (alternate && alternate !== effectiveModel) {
+            console.warn(`⚠️ [Gemini] ${effectiveModel} נכשל; מנסה מודל חלופי ${alternate}`);
+            userSession.interactionId = null;
+            return generateWithGeminiOnce(alternate);
           }
           return false;
         };
