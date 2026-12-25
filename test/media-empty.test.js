@@ -22,6 +22,15 @@ test("recording parameter rotates per round", () => {
   assert.match(res.body, /=path_3,,record,/);
 });
 
+test("recording prompt is never an empty t-", () => {
+  for (const text of ["", "   ", null, undefined]) {
+    const res = fakeRes();
+    svc.sendYemotReadResponse(res, text, "path_3");
+    assert.match(res.body, /^read=t-.+=path_3,,record,/);
+    assert.ok(!res.body.startsWith("read=t-="), res.body);
+  }
+});
+
 test("invalid recording parameter falls back to path", () => {
   const res = fakeRes();
   svc.sendYemotReadResponse(res, "שלום", "evil;rm");

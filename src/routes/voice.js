@@ -125,7 +125,7 @@ function createVoiceHandler(deps) {
       const highestRecordingRound = recordingParamKeys.length
         ? (parseInt(recordingParamKeys[recordingParamKeys.length - 1].slice(5), 10) || 1)
         : 0;
-      const nextRecordingParam = highestRecordingRound <= 1 ? "path_2" : `path_${highestRecordingRound + 1}`;
+      const nextRecordingParam = highestRecordingRound === 0 ? "path" : `path_${highestRecordingRound + 1}`;
       const latestRecordingValue = recordingParamKeys.length
         ? params[recordingParamKeys[recordingParamKeys.length - 1]]
         : "";

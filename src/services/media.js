@@ -40,8 +40,10 @@ function createAudioService({ axios, ffmpeg, workDir, sanitizeYemotText, safeErr
     const safeParam = /^path(_\d+)?$/.test(String(paramName || "")) ? String(paramName) : "path";
     res.set("Content-Type", "text/plain; charset=utf-8");
     console.log("🟣 [Yemot Read] מבקש הקלטה דינמית מהמתקשר (" + clean.length + " תווי הנחיה)");
-    // Empty prompt preserves the recording step without speaking "אני מקשיב".
-    const prompt = clean ? "t-" + clean : "t-";
+    // Never send an empty t- prompt: Yemot skips the recording step for
+    // "read=t-=path_N" and resends the old recording, looping in silence.
+    // A short spoken cue keeps the read valid and tells the caller to speak.
+    const prompt = "t-" + (clean || "אני מקשיב");
     return res.send("read=" + prompt + "=" + safeParam + ",,record,/Transcription,,no");
   }
 
