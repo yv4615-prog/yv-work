@@ -11,6 +11,8 @@ const { createAudioService } = require("../src/services/media");
 test("model routing: fast for simple, smart for complex", () => {
   const models = { fastModel: "fast", smartModel: "smart" };
   assert.equal(routeModel({ text: "מה השעה", ...models }).model, "fast");
+  assert.equal(routeModel({ text: "שלום", ...models }).model, "fast");
+  assert.equal(routeModel({ text: "מה זה חוק הוק", ...models }).model, "smart");
   assert.equal(routeModel({ text: "למה השמיים כחולים", ...models }).model, "smart");
   assert.equal(routeModel({ text: "ספר לי", deep: true, ...models }).model, "smart");
   assert.equal(routeModel({ text: Array(40).fill("מילה").join(" "), ...models }).model, "smart");

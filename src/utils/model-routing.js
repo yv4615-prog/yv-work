@@ -1,7 +1,8 @@
 "use strict";
 
-// Fast model for simple turns, smart model when the turn needs reasoning.
-// Deterministic and cheap: no extra model call just to route.
+// Smart model by default for content questions: most phone turns are short
+// Hebrew questions and the lite model understood them noticeably worse.
+// Fast model only for greetings, yes/no and truly trivial turns.
 const SMART_CUES = [
   "למה", "איך עובד", "איך זה עובד", "הסבר", "תסביר", "נתח", "תנתח",
   "השווה", "תשווה", "יתרונות וחסרונות", "מה דעתך", "תכנן", "תתכנן",
@@ -11,16 +12,14 @@ const SMART_CUES = [
   "calculate", "pros and cons", "step by step", "which is better"
 ];
 
+const TRIVIAL = /^(שלום|היי|הלו|בוקר טוב|ערב טוב|לילה טוב|מה שלומך|מה נשמע|תודה|תודה רבה|כן|לא|אוקיי|אוקי|בסדר|טוב|יופי|מעולה|להתראות|ביי|מה השעה|איזה יום היום|hello|hi|hey|thanks|thank you|yes|no|ok|okay|bye|good morning|good evening)[.!? ]*$/i;
+
 function routeModel({ text = "", deep = false, profile = false, summary = false, recall = false, fastModel, smartModel } = {}) {
   const clean = String(text || "").trim();
-  const words = clean.split(/\s+/).filter(Boolean).length;
-  const lower = clean.toLowerCase();
-  const smart = Boolean(
-    deep || profile || summary || recall ||
-    words > 35 ||
-    SMART_CUES.some((cue) => lower.includes(cue))
-  );
-  return { model: smart ? smartModel : fastModel, tier: smart ? "smart" : "fast" };
+  const trivial = !deep && !profile && !summary && !recall && TRIVIAL.test(clean);
+  return trivial
+    ? { model: fastModel, tier: "fast" }
+    : { model: smartModel, tier: "smart" };
 }
 
 module.exports = { routeModel, SMART_CUES };
