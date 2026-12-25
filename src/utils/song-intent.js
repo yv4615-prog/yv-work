@@ -19,7 +19,8 @@ const SONG_VERBS = [
   "תשמיע", "תשמיעי", "תשמיעו", "השמע", "השמיע", "השמיעי", "השמיעו",
   "תנגן", "תנגני", "נגן", "נגני", "תשים", "תשימי", "שים", "שימי",
   "תפעיל", "תפעילי", "תפעילו", "הפעל", "הפעילי", "הפעילו",
-  "תוריד", "תורידי", "תורידו", "הורד", "הורידי", "הורידו", "להוריד"
+  "תוריד", "תורידי", "תורידו", "הורד", "הורידי", "הורידו", "להוריד",
+  "שתוריד", "שתשמיע", "שתנגן", "שתפעיל"
 ];
 const NORMALIZED_SONG_VERBS = SONG_VERBS.map(normalizeSongText);
 const SONG_VERB_RE = new RegExp(
@@ -51,7 +52,7 @@ function detectSongIntent(value) {
   if (!norm) return null;
   if (QUESTION_WORDS.has(norm.split(" ")[0])) return null;
 
-  if (RECOMMENDATION_PHRASES.some((phrase) => norm.includes(phrase))) {
+  if (RECOMMENDATION_PHRASES.some((phrase) => norm === phrase || norm.endsWith(" " + phrase))) {
     return { name: null, recommendation: true };
   }
 
@@ -64,8 +65,12 @@ function detectSongIntent(value) {
     if (QUESTION_WORDS.has(firstWord)) return null;
     if ((verbWord === normalizeSongText("שים") || verbWord === normalizeSongText("תשים")) && firstWord === "לב") return null;
 
-    const strongPlaybackVerbs = new Set(["תשמיע", "תשמיעי", "תשמיעו", "תנגנ", "תנגני", "נגנ", "נגני", "תפעיל", "תפעילי", "תפעילו", "הפעל", "הפעילי", "הפעילו", "תוריד", "תורידי", "תורידו", "הורד", "הורידי", "הורידו", "להוריד", "להשמיע", "לנגנ", "לשמוע"]);
-    const hasSongMarker = /^(לי|לנו|את|שיר|משהו)( |$)/.test(rest) || strongPlaybackVerbs.has(verbWord);
+    const strongPlaybackVerbs = new Set(["תשמיע", "תשמיעי", "תשמיעו", "תנגנ", "תנגני", "נגנ", "נגני", "תפעיל", "תפעילי", "תפעילו", "הפעל", "הפעילי", "הפעילו", "תוריד", "תורידי", "תורידו", "הורד", "הורידי", "הורידו", "להוריד",
+  "שתוריד", "שתשמיע", "שתנגן", "שתפעיל", "להשמיע", "לנגנ", "לשמוע"]);
+    const weakVerbs = new Set(["תפעיל", "תפעילי", "תפעילו", "הפעל", "הפעילי", "הפעילו", "שתפעיל", "שימ", "תשימ", "שימי", "תשימי"]);
+    const hasSongMarker = weakVerbs.has(verbWord)
+      ? /(?:^| )(?:שיר|השיר|מוזיקה|משהו)(?: |$)/.test(rest)
+      : /^(לי|לנו|את|שיר|משהו)( |$)/.test(rest) || strongPlaybackVerbs.has(verbWord);
     if (!hasSongMarker) return null;
     name = rest;
   } else {
@@ -78,33 +83,7 @@ function detectSongIntent(value) {
   return { name, recommendation: false };
 }
 
-// Independent authorization gate for model-produced PLAY_SONG directives.
-// It requires a clear playback command in the caller's own transcription.
-function isExplicitSongRequest(value) {
-  const norm = normalizeSongText(value);
-  if (!norm) return false;
-  if (detectSongIntent(norm)) return true;
-
-  const hasSongObject = /(?:^| )(?:שיר|שירים|מוזיקה|משהו)(?: |$)/.test(norm);
-  const hasPlaybackVerb = NORMALIZED_SONG_VERBS.some((verb) => norm.split(" ").includes(verb)) ||
-    /(?:^| )(?:השמע|השמיעי|לשמוע)(?: |$)/.test(norm);
-  const hasListenIntent = /(?:^| )(?:אני )?רוצה לשמוע(?: |$)/.test(norm) || /(?:^| )בא לי לשמוע(?: |$)/.test(norm);
-  return hasSongObject && hasPlaybackVerb || hasListenIntent && hasSongObject;
-}
-
-function parseSongRequest(value) {
-  const match = String(value || "").match(/(?:^|\n)\s*PLAY_SONG\s*[:_\-]?\s*([^\r\n]*)/i);
-  if (!match) return null;
-  return match[1]
-    .replace(/["'׳״*\`]/g, "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 160);
-}
-
 module.exports = {
   normalizeSongText,
-  detectSongIntent,
-  isExplicitSongRequest,
-  parseSongRequest
+  detectSongIntent
 };

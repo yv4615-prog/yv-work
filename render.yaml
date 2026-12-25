@@ -3,7 +3,7 @@ services:
     name: gemini-yemot-bot
     env: node
     plan: starter
-    buildCommand: npm install && bash scripts/install-yt-dlp.sh
+    buildCommand: npm install
     startCommand: node src/server.js
     healthCheckPath: /health
     envVars:
@@ -29,9 +29,5 @@ services:
         sync: false
       - key: SUPABASE_SERVICE_ROLE_KEY
         sync: false
-      - key: YOUTUBE_API_KEY
-        sync: false
-      - key: YTDLP_COOKIES_FILE
-        value: /etc/secrets/cookies.txt
       - key: TARGET_AUDIO_FOLDER
         value: "1"

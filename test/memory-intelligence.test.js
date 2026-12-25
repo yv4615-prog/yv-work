@@ -158,9 +158,9 @@ test("initiative marker parser accepts an already-parsed marker object", () => {
 });
 
 test("music download wording is not mistaken for the sensitive topic religion", () => {
-  const topic = classifyConversationTopic("יש תקלה בהורדת השירים בשרת", "");
+  const topic = classifyConversationTopic("יש תקלה בהורדת הקבצים בשרת", "");
   assert.equal(topic.sensitive, false);
-  assert.equal(shouldGenerateConversationTopicSummary("יש תקלה בהורדת השירים בשרת"), true);
+  assert.equal(shouldGenerateConversationTopicSummary("יש תקלה בהורדת הקבצים בשרת"), true);
 });
 
 test("declining an initiative suppresses the same prompt for thirty days", () => {
@@ -192,14 +192,14 @@ test("learning and personal goals become durable categories without extra model 
 test("recurring issue detector requires three similar, non-sensitive reports across multiple days", () => {
   const now=Date.parse("2026-12-09T12:00:00Z");
   const rows=[
-    {question:"יש תקלה בהורדת השירים בשרת",created_at:"2026-12-01T12:00:00Z"},
-    {question:"שוב יש בעיה בהורדת השירים בשרת",created_at:"2026-12-03T12:00:00Z"},
-    {question:"השרת לא מצליח להוריד שירים",created_at:"2026-12-05T12:00:00Z"}
+    {question:"יש תקלה בהורדת הקבצים בשרת",created_at:"2026-12-01T12:00:00Z"},
+    {question:"שוב יש בעיה בהורדת הקבצים בשרת",created_at:"2026-12-03T12:00:00Z"},
+    {question:"השרת לא מצליח להוריד קבצים",created_at:"2026-12-05T12:00:00Z"}
   ];
   const result=detectRecurringIssue(rows,now);
   assert.ok(result);
   assert.ok(result.count>=3);
-  assert.match(result.topic,/שיר|שרת|להוריד/);
+  assert.match(result.topic,/קובץ|קבצים|שרת|להוריד/);
   assert.equal(detectRecurringIssue(rows.slice(0,2),now),null);
   assert.equal(detectRecurringIssue(rows.map(row=>({...row,question:"יש בעיה רפואית"})),now),null);
 });

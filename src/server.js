@@ -28,10 +28,10 @@ const { resolveConsentAction, parseConsentAnswer } = require("./utils/consent");
 const { sanitizeYemotText } = require("./utils/yemot-text");
 const { createOpenAICompatibleClient } = require("./services/ai/openai-compatible");
 const { createGeminiClient } = require("./services/ai/gemini");
-const { createAudioService, createYoutubeService } = require("./services/media");
+const { createAudioService } = require("./services/media");
 const { createContextService, createAssistantTools } = require("./services/assistant");
 const { createVoiceHandler } = require("./routes/voice");
-const { detectSongIntent, isExplicitSongRequest, parseSongRequest } = require("./utils/song-intent");
+const { detectSongIntent } = require("./utils/song-intent");
 const {
   expandSemanticTokens, resolveProjectReference, createProjectMemoryRecord, createExplicitProjectMemoryRecord, createProjectUpdateMemoryRecord, hasProjectUpdateSignal, mergeProjectMemoryRecord, isVagueProjectReference,
   buildMemoryContextBrief, rankSemanticMemories, classifyConversationTopic,
@@ -280,7 +280,7 @@ function buildConversationGuidance(input) {
 // מבקש מהמתקשר להקליט תשובה. הטקסט עובר את אותה סניטציה כמו תשובות TTS
 const audioService = createAudioService({ axios, ffmpeg, workDir: WORK_DIR, sanitizeYemotText, safeErrorMeta });
 const {
-  sendYemotTtsResponse, sendYemotFileResponse, convertToYemotWav, generateAndUploadGoogleTts
+  sendYemotTtsResponse, sendYemotFileResponse, generateAndUploadGoogleTts
 } = audioService;
 
 const geminiClient = createGeminiClient({ post: axios.post.bind(axios) });
@@ -293,14 +293,6 @@ const contextService = createContextService({
 const { searchWithTavily } = contextService;
 const actionExecutor = createActionExecutor({ supabase, searchWeb: searchWithTavily });
 
-// זיהוי בקשות שיר ונרמול פקודות בעברית נמצאים במודול בדיד שנבדק ביחידות.
-
-const youtubeService = createYoutubeService({
-  axios, supabase, workDir: WORK_DIR, rootDir: ROOT_DIR,
-  convertToYemotWav, normalizeText, safeErrorMeta
-});
-const { resolveYtDlp, ensureYtDlp } = youtubeService;
-
 const assistantTools = createAssistantTools({
   axios, config, supabase, safeErrorMeta, normalizeText, normalizePhone,
   callGeminiSimple, generateAndUploadGoogleTts, sendYemotFileResponse, sendYemotTtsResponse,
@@ -310,7 +302,7 @@ const assistantTools = createAssistantTools({
 const { handleAudioRequest } = createVoiceHandler({
   axios, path, config, prompts, supabase, normalizePhone, safeEqualSecret, safeErrorMeta,
   resolveConsentAction, parseConsentAnswer, createOpenAICompatibleClient,
-  detectSongIntent, isExplicitSongRequest, parseSongRequest, expandSemanticTokens,
+  detectSongIntent, expandSemanticTokens,
   resolveProjectReference, createProjectMemoryRecord, createExplicitProjectMemoryRecord, createProjectUpdateMemoryRecord, hasProjectUpdateSignal, mergeProjectMemoryRecord, isVagueProjectReference, buildMemoryContextBrief,
   classifyConversationTopic, shouldMentionPreviousTopic, shouldGenerateConversationTopicSummary,
   shouldUseSemanticRecall, parseInitiativeMarker, classifyInitiativeFeedback, buildInitiativeMarker,
@@ -321,7 +313,7 @@ const { handleAudioRequest } = createVoiceHandler({
   buildCallerAudioId, isTopicRecallQuestion, extractAfterTrigger, extractTopicKeywords,
   checkRateLimit, normalizeText, classifyConversationControl, buildConversationGuidance,
   callGeminiSimple, actionExecutor, isAuthorized, callerRequestQueue,
-  audioService, youtubeService, contextService, assistantTools
+  audioService, contextService, assistantTools
 });
 
 // Liveness is intentionally independent of Supabase and safe for frequent platform probes.
@@ -359,8 +351,7 @@ app.get("/health", async (req, res) => {
     google_search_configured: Boolean(process.env.GEMINI_API_KEYS || process.env.GEMINI_API_KEY),
     search_provider: String(process.env.SEARCH_PROVIDER || "tavily").toLowerCase() === "google" ? "google" : "tavily",
     deepgram_configured: Boolean(process.env.DEEPGRAM_API_KEY), yemot_configured: Boolean(process.env.YM_API_TOKEN),
-    webhook_secret_configured: Boolean(WEBHOOK_SECRET),
-    yt_dlp_installed: fs.existsSync(resolveYtDlp())
+    webhook_secret_configured: Boolean(WEBHOOK_SECRET)
   }};
   return res.status(statusCode).json(body);
 });
@@ -379,6 +370,3 @@ try {
 } catch (err) {
   console.warn("⚠️ [Secrets] לא ניתן לקרוא את /etc/secrets:", safeErrorMeta(err));
 }
-
-// אם הבינארי לא הותקן בזמן הבנייה, מנסים להתקין אותו עכשיו. כשל לא מפיל את השרת, והניסיון חוזר לפני הורדת שיר
-ensureYtDlp().catch((err) => console.error("❌ [yt-dlp] התקנה נכשלה באתחול:", safeErrorMeta(err)));
