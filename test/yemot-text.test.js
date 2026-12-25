@@ -31,3 +31,16 @@ test("sanitizeYemotText tolerates empty and non-string input", () => {
   assert.equal(sanitizeYemotText(undefined), "");
   assert.equal(sanitizeYemotText(12345), "12345");
 });
+
+test("empty recording prompt is a short beep file, never a spoken cue or empty read", () => {
+  const { createAudioService } = require("../src/services/media");
+  const svc = createAudioService({
+    axios: {}, ffmpeg: null, workDir: "/tmp",
+    sanitizeYemotText: (t, n) => String(t || "").slice(0, n || 500),
+    safeErrorMeta: () => ({})
+  });
+  const res = { set() {}, send(s) { this.out = s; return s; } };
+  svc.sendYemotReadResponse(res, "", "path_3");
+  assert.equal(res.out, "read=f-/1/pbeep=path_3,,record,/Transcription,,no");
+  assert.equal(res.out.includes("מקשיב"), false);
+});

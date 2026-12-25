@@ -41,3 +41,11 @@ test("invalid scope and identifiers are rejected", () => {
   assert.equal(guard.claim("phone", ""), false);
   assert.equal(guard.claim(null, null), false);
 });
+
+test("a released claim can be processed again (failed attempt must not loop)", () => {
+  const guard = createIdempotencyGuard({ ttlMs: 5000, maxEntries: 10, now: () => 1000 });
+  assert.equal(guard.claim("0501234567", "call-1:/Transcription/a.wav"), true);
+  assert.equal(guard.claim("0501234567", "call-1:/Transcription/a.wav"), false);
+  assert.equal(guard.release("0501234567", "call-1:/Transcription/a.wav"), true);
+  assert.equal(guard.claim("0501234567", "call-1:/Transcription/a.wav"), true);
+});

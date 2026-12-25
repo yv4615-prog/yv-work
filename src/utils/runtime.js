@@ -141,6 +141,14 @@ function createIdempotencyGuard({ ttlMs = 120000, maxEntries = 20000, now = Date
       entries.set(key, currentTime + ttlMs);
       return true;
     },
+    // A claim whose processing failed before an answer was sent must not
+    // block a retry of the same recording (prompt loop in a live call).
+    release(scope, identifier) {
+      const safeScope = String(scope || "").trim().slice(0, 64);
+      const safeIdentifier = String(identifier || "").trim().slice(0, 128);
+      if (!safeScope || !safeIdentifier) return false;
+      return entries.delete(`${safeScope}:${safeIdentifier}`);
+    },
     get size() {
       return entries.size;
     }

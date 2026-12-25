@@ -87,6 +87,16 @@ function createVoiceHandler(deps) {
     return null;
   }
   
+  // Recordings that actually received a spoken answer. A duplicate whose
+  // first attempt crashed/failed before answering must be reprocessed,
+  // not answered with another recording prompt (the "אני מקשיב" loop).
+  const answeredRecordings = new Map();
+  function markRecordingAnswered(key) {
+    const now = Date.now();
+    for (const [k, at] of answeredRecordings) if (now - at > 2 * 60 * 1000) answeredRecordings.delete(k);
+    answeredRecordings.set(key, now);
+  }
+
   const handleAudioRequestCore = async (req, res) => {
     const reqStart = Date.now();
     const trace = req.performanceTrace;
@@ -142,12 +152,20 @@ function createVoiceHandler(deps) {
       // Deduplicate only the same recording within the same call.
       if (callId && sentRecordingPath) {
         const requestKey = `${callId}:${sentRecordingPath}`;
+        req._yvRecordingKey = `${userPhone}:${requestKey}`;
+        req._yvRecordingClaim = { scope: userPhone, identifier: requestKey };
         if (!processedCalls.claim(userPhone, requestKey)) {
-          // Same recording again (re-entry after an answer resends the old
-          // path): never answer empty. Ask for the next recording under a
-          // fresh parameter name so Yemot actually records it.
-          console.log("🔁 [Duplicate Recording] אותה הקלטה התקבלה שוב; מבקש הקלטה חדשה בשם פרמטר חדש");
-          return sendYemotReadResponse(res, "", nextRecordingParam);
+          if (answeredRecordings.has(req._yvRecordingKey)) {
+            // Same recording again after a real answer (re-entry resends
+            // the old path): ask for the next recording under a fresh
+            // parameter name so Yemot actually records it.
+            console.log("🔁 [Duplicate Recording] אותה הקלטה אחרי תשובה; מבקש הקלטה חדשה בשם פרמטר חדש");
+            return sendYemotReadResponse(res, "", nextRecordingParam);
+          }
+          // Claimed before but never answered (crash, deploy restart, or
+          // processing failure): reprocess this recording instead of
+          // prompting again, which looped the caller with no answer.
+          console.log("🔁 [Duplicate Recording] הקלטה שנתבעה אך לא נענתה; מעבד שוב");
         }
       }
   
@@ -1701,6 +1719,18 @@ function createVoiceHandler(deps) {
   
     const params = { ...(req.query || {}), ...(req.body || {}) };
     const callerPhone = normalizePhone(params.ApiPhone || params.phone);
+    const originalSend = res.send.bind(res);
+    res.send = (body) => {
+      try {
+        const text = typeof body === "string" ? body : "";
+        if (req._yvRecordingKey && text.includes("go_to_folder")) {
+          markRecordingAnswered(req._yvRecordingKey);
+        } else if (req._yvRecordingClaim && (res.statusCode >= 500 || text === "forbidden")) {
+          processedCalls.release?.(req._yvRecordingClaim.scope, req._yvRecordingClaim.identifier);
+        }
+      } catch (_) {}
+      return originalSend(body);
+    };
     if (!callerPhone) {
       try { return await handleAudioRequestCore(req, res); }
       finally { persistCurrentSession(req); }
