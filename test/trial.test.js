@@ -129,10 +129,11 @@ test("lapsed subscriber hears why the subscription ended, and the right end mess
   assert.match(expiredEndMessage(config, "removed"), /לחידוש|לחדש את המנוי/);
 });
 
-test("partial trial: only songs (3) and podcasts (4) are locked in trial", () => {
+test("trial: songs (3), podcasts (4) and info (5) are locked in trial", () => {
   assert.equal(isTrialLockedExt("3"), true);
   assert.equal(isTrialLockedExt("4"), true);
-  for (const ext of ["1", "2", "5", "root", "", null, undefined, "5/6", "5/7", "0"]) {
+  assert.equal(isTrialLockedExt("5"), true);
+  for (const ext of ["1", "2", "root", "", null, undefined, "5/6", "5/7", "0"]) {
     assert.equal(isTrialLockedExt(ext), false, `ext ${ext} must be open`);
   }
 });
@@ -151,6 +152,9 @@ test("lockedMessage names the extension, price 18 cash, keys 2/0, no card key", 
   const pods = lockedMessage(config, "4");
   assert.match(pods, /הפודקאסטים פתוחים למנויים בלבד/);
   assert.match(pods, /18 שקלים לחודש/);
+  const info = lockedMessage(config, "5");
+  assert.match(info, /המידע פתוח למנויים בלבד/);
+  assert.match(info, /18 שקלים לחודש/);
   const other = lockedMessage(config, "9");
   assert.match(other, /השלוחה הזו פתוחה למנויים בלבד/);
 });

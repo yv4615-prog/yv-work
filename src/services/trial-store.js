@@ -9,10 +9,10 @@
 // Roni voice flow, GET /trial/check and GET /trial/gate can never drift
 // apart (previously the cache lived inside routes/voice.js only).
 //
-// Partial trial (2026-12-27): Roni (1), news (2) and info (5) are
-// open during the trial; songs (3) and podcasts (4) are
-// subscriber-only — a trial caller entering them is locked out
-// (allowed=false, locked=true) WITHOUT consuming trial time.
+// Trial (2026-12-27): Roni (1) and news (2) are open during the
+// trial; songs (3), podcasts (4) and info (5) are subscriber-only —
+// a trial caller entering them is locked out (allowed=false,
+// locked=true) WITHOUT consuming trial time.
 // Exhaustion still wins: a caller with no trial left hears the
 // tasting-day message, not the locked message.
 //
@@ -221,7 +221,7 @@ function createTrialStore(deps = {}) {
       persistTrialRecord(phone, record);
     }
     const state = trialState(record, config);
-    // Locked (partial trial): songs (3) / podcasts (4) for a trial
+    // Locked (trial): songs (3) / podcasts (4) / info (5) for a trial
     // caller. Exhaustion wins over locked, so a caller with no trial
     // left hears the tasting-day message. A locked caller consumes
     // no trial time (elapsed was not added above).

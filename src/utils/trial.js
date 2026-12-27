@@ -7,9 +7,9 @@
 // (shared store) and routes/trial-gate.js (GET /trial/check,
 // GET /trial/gate) for the cross-extension wiring.
 //
-// Partial trial (2026-12-27, owner's decision): Roni (1), news (2)
-// and info (5) are open during the trial; songs (3) and podcasts (4)
-// are subscriber-only — a trial caller entering them hears the locked
+// Trial (2026-12-27, owner's decision): Roni (1) and news (2) are
+// open during the trial; songs (3), podcasts (4) and info (5) are
+// subscriber-only — a trial caller entering them hears the locked
 // message (lockedMessage below) and consumes NO trial time.
 // Subscribers, owners/admins and TRIAL_EXEMPT_PHONES use everything.
 //
@@ -24,10 +24,10 @@ const DEFAULT_PAYMENT_INSTRUCTIONS =
   "התשלום הוא במזומן מול מנהל המערכת";
 
 // Extensions that are subscriber-only during the trial (locked):
-// songs (3) and podcasts (4). Roni (1), news (2) and info (5) are
+// songs (3), podcasts (4) and info (5). Roni (1) and news (2) are
 // open in the trial. Anything else (root, empty, unknown) is open —
 // locking must never happen by accident.
-const TRIAL_LOCKED_EXTS = new Set(["3", "4"]);
+const TRIAL_LOCKED_EXTS = new Set(["3", "4", "5"]);
 
 function isTrialLockedExt(ext) {
   return TRIAL_LOCKED_EXTS.has(String(ext || "").trim());
@@ -197,7 +197,7 @@ function paymentRepeatMessage(config) {
 }
 
 // Heard by a trial caller (trial minutes left, not a subscriber)
-// entering songs (3) or podcasts (4): those extensions are
+// entering songs (3), podcasts (4) or info (5): those extensions are
 // subscriber-only during the trial. No trial time is consumed by the
 // locked message itself. Keypad: 2 = hear it again, 0 = back to the
 // main menu. The same text is re-issued on repeat.
@@ -205,6 +205,7 @@ function lockedMessage(config, ext) {
   const e = String(ext || "").trim();
   const subject = e === "3" ? "השירים פתוחים למנויים בלבד"
     : e === "4" ? "הפודקאסטים פתוחים למנויים בלבד"
+    : e === "5" ? "המידע פתוח למנויים בלבד"
     : "השלוחה הזו פתוחה למנויים בלבד";
   return (
     `${subject}. ` +

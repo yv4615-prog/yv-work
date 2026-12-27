@@ -18,7 +18,7 @@
 // the instructions again, 0 / timeout = goodbye. There is no payment
 // key: a blocked caller who wants to subscribe contacts the admin.
 //
-// Partial trial (2026-12-27): songs (3) and podcasts (4) are
+// Trial (2026-12-27): songs (3), podcasts (4) and info (5) are
 // subscriber-only during the trial. A trial caller entering them
 // hears the locked message instead of the tasting-day message
 // (trial minutes left, extension locked): 2 = hear it again,
@@ -128,7 +128,7 @@ function createTrialGateHandler(deps) {
   const gateKeySeq = new Map(); // phone -> counter for fresh keypad vars
   const rootKeySeq = new Map(); // phone -> counter for fresh root-menu vars
   // What the most recent keypad for this phone was: "end" (tasting-day
-  // message) or "locked" (subscriber-only message for songs/podcasts).
+  // message) or "locked" (subscriber-only message for songs/podcasts/info).
   // Yemot sends EVERY read variable collected so far in the call, so
   // the keypad kind cannot be told from the var name alone — the most
   // recent issue wins. Missing entry (e.g. after a restart) falls
@@ -238,7 +238,7 @@ function createTrialGateHandler(deps) {
       // since 2026-12-27 (card clearing removed): on the tasting-day
       // prompt, 2 = hear the instructions again, any other key
       // (0 / timeout "end", or a stale 1) = polite goodbye. On the
-      // locked prompt (songs/podcasts, partial trial), 2 = hear it
+      // locked prompt (songs/podcasts/info), 2 = hear it
       // again, 0 = back to the main menu, anything else = goodbye.
       // The prompt kind is the most recently issued keypad for this
       // phone (gateKeyKind); a missing entry means "end".
@@ -288,8 +288,8 @@ function createTrialGateHandler(deps) {
         }
         return sendGoTo(res, menuFolder);
       }
-      // Partial trial: a trial caller entering songs (3) or podcasts
-      // (4) hears the locked message, not the tasting-day message —
+      // Trial: a trial caller entering songs (3), podcasts (4) or
+      // info (5) hears the locked message, not the tasting-day message —
       // they still have trial minutes, those extensions are just
       // subscriber-only. No playfile session opens, no time is
       // consumed (the store already skipped the elapsed add).
