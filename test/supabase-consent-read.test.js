@@ -38,7 +38,7 @@ test("structured memory reads exclude semantic embeddings so project facts keep 
     let category = null;
     const server = http.createServer((req, res) => {
       const url = new URL(req.url, "http://127.0.0.1");
-      category = url.searchParams.get("category");
+      category = url.searchParams.get("and") || url.searchParams.get("category");
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify([{ category: "projects", fact_key: "crm", content: "{}" }]));
     });
@@ -48,7 +48,7 @@ test("structured memory reads exclude semantic embeddings so project facts keep 
       const db = require("./src/services/supabase");
       try {
         const result = await db.getMemoryFactsDetailed("0501234567", 20);
-        const ok = result.status === "ok" && category === "neq.semantic_memory" &&
+        const ok = result.status === "ok" && category === "(category.neq.semantic_memory,category.neq.trial_usage)" &&
           result.rows.length === 1 && result.rows[0].category === "projects";
         server.close(() => process.exit(ok ? 0 : 4));
       } catch (_) {

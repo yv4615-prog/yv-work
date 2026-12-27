@@ -29,8 +29,11 @@ const { sanitizeYemotText } = require("./utils/yemot-text");
 const { createOpenAICompatibleClient } = require("./services/ai/openai-compatible");
 const { createGeminiClient, toInteractionTools } = require("./services/ai/gemini");
 const { createAudioService } = require("./services/media");
+const { createTrialStore } = require("./services/trial-store");
+const { createTrialGateHandler } = require("./routes/trial-gate");
 const { createContextService, createAssistantTools } = require("./services/assistant");
 const { createVoiceHandler } = require("./routes/voice");
+const { createSubsAdminHandler } = require("./routes/subs-admin");
 const { detectSongIntent } = require("./utils/song-intent");
 const {
   expandSemanticTokens, resolveProjectReference, createProjectMemoryRecord, createExplicitProjectMemoryRecord, createProjectUpdateMemoryRecord, hasProjectUpdateSignal, mergeProjectMemoryRecord, isVagueProjectReference,
@@ -81,6 +84,26 @@ app.use((req, res, next) => {
   if ((req.path === "/" || req.path === "/process-audio") && !isAuthorized(req)) return res.status(403).type("text/plain").send("forbidden");
   next();
 });
+
+// ---- Decoy transfer (masked number -> real line) ----
+// Mounted BEFORE the body parsers and the telemetry middleware below:
+// this route must leave no trace — no telemetry row, no console output,
+// no DB/file writes (see src/routes/decoy.js). It answers ONLY requests
+// authenticated as coming from the decoy Yemot system; everything else
+// gets the same generic hangup. Secrets/target live only in .env
+// (DECOY_WEBHOOK_SECRET / DECOY_DID / DECOY_TARGET_SYSTEM).
+const { createDecoyTransferHandler } = require("./routes/decoy");
+const decoyTransferHandler = createDecoyTransferHandler({
+  getSecret: () => process.env.DECOY_WEBHOOK_SECRET || "",
+  getDecoyDid: () => process.env.DECOY_DID || "",
+  getTargetSystem: () => process.env.DECOY_TARGET_SYSTEM || "",
+  normalizePhone, safeEqualSecret
+});
+app.post("/decoy/transfer",
+  express.urlencoded({ extended: false, limit: "16kb" }),
+  express.json({ limit: "16kb" }),
+  decoyTransferHandler);
+
 app.use(express.urlencoded({ extended: false, limit: "256kb" }));
 app.use(express.json({ limit: "256kb" }));
 
@@ -132,10 +155,14 @@ const conversationHistory = createBoundedTtlMap({ maxEntries: 10000, ttlMs: 10 *
 const requestLimits = new Map();
 const localBannedUsers = createBoundedTtlMap({ maxEntries: 10000, ttlMs: 24 * 60 * 60 * 1000 });
 const AI_BUDGET_MS = 22000;
+// Time kept aside for the fallback model so a hanging primary can never
+// burn the whole AI budget: primary gets at most AI_BUDGET_MS minus this,
+// the fallback always gets at least this (see splitAiBudget).
+const AI_FALLBACK_RESERVE_MS = Math.max(0, Math.min(12000, Number.parseInt(process.env.GEMINI_FALLBACK_RESERVE_MS || "8000", 10) || 0));
 // המודל הברירת מחדל. מודלי 2.5 הוצאו משימוש למשתמשים חדשים
 const GEMINI_DEFAULT_MODEL = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
 const GEMINI_FAST_MODEL = process.env.GEMINI_FAST_MODEL || "gemini-3.5-flash-lite";
-const GEMINI_SMART_MODEL = process.env.GEMINI_SMART_MODEL || "gemini-3.5-flash";
+const GEMINI_SMART_MODEL = process.env.GEMINI_SMART_MODEL || "gemini-3.5-flash-lite";
 
 const RECALL_STOP_WORDS = new Set([
   "אתה", "זוכר", "זוכרת", "שאתמול", "אתמול", "היום", "שלשום", "היה", "היתה", "הייתה",
@@ -150,8 +177,11 @@ function buildCallerAudioId(phone, callId = "") {
     .update(String(phone || "caller"))
     .digest("hex")
     .slice(0, 10);
+  // Hyphen is Yemot's type separator in f- playback references, so it
+  // must never reach a file name (a hyphenated ApiCallId would break
+  // playback of the TTS file). Underscore only.
   const safeCall = String(callId || "")
-    .replace(/[^\dA-Za-z_-]/g, "")
+    .replace(/[^\dA-Za-z_]/g, "")
     .slice(-10);
   const rand = Math.random().toString(36).slice(2, 6);
   return safeCall ? `u${phoneTag}_${safeCall}_${rand}` : `u${phoneTag}_${Date.now()}_${rand}`;
@@ -300,6 +330,7 @@ const assistantTools = createAssistantTools({
   GEMINI_DEFAULT_MODEL, GEMINI_FAST_MODEL, GEMINI_SMART_MODEL,
   ADMIN_PHONE, ADMIN_PASSWORD, localBannedUsers
 });
+const trialStore = createTrialStore({ supabase, safeErrorMeta });
 const { handleAudioRequest } = createVoiceHandler({
   axios, path, config, prompts, supabase, normalizePhone, safeEqualSecret, safeErrorMeta,
   resolveConsentAction, parseConsentAnswer, createOpenAICompatibleClient,
@@ -310,12 +341,26 @@ const { handleAudioRequest } = createVoiceHandler({
   selectProactiveProject, detectRecurringIssue, inferExplicitProjectStatus, detectExplicitPreferences,
   greetingFor, parseTaskRequest, parseHebrewDateTime, TOOL_DECLARATIONS,
   ADMIN_PHONE, ADMIN_PHONES, ADMIN_PASSWORD, processedCalls, conversationHistory, localBannedUsers,
-  AI_BUDGET_MS, GEMINI_DEFAULT_MODEL, GEMINI_FAST_MODEL, GEMINI_SMART_MODEL,
+  AI_BUDGET_MS, AI_FALLBACK_RESERVE_MS, GEMINI_DEFAULT_MODEL, GEMINI_FAST_MODEL, GEMINI_SMART_MODEL,
   buildCallerAudioId, isTopicRecallQuestion, extractAfterTrigger, extractTopicKeywords,
   checkRateLimit, normalizeText, classifyConversationControl, buildConversationGuidance,
   callGeminiSimple, callGeminiInteraction, toInteractionTools, actionExecutor, isAuthorized, callerRequestQueue,
-  audioService, contextService, assistantTools
+  audioService, contextService, assistantTools,
+  trialStore
 });
+
+// ---- Unified trial gate (extensions 1-5, one shared 10-minute trial) ----
+// GET /trial/check: JSON check for any server in the system (Roni,
+// chaiim-boot for songs/gemara/nav). GET|POST /trial/gate: Yemot api
+// entry gate for the playfile extensions (news 2, podcasts 4, info 5).
+// POST /billing/yemot: Yemot keva success (LogCreditCardOK poller) ->
+// subscriber for one month. All three require the webhook secret.
+const trialGate = createTrialGateHandler({
+  trialStore, supabase, isAuthorized, normalizePhone, sanitizeYemotText
+});
+app.get("/trial/check", trialGate.checkHandler);
+app.all("/trial/gate", trialGate.gateHandler);
+app.post("/billing/yemot", trialGate.billingYemotHandler);
 
 // Liveness is intentionally independent of Supabase and safe for frequent platform probes.
 app.get("/live", (_req, res) => res.status(200).json({ ok: true }));
@@ -363,6 +408,149 @@ app.get("/health", async (req, res) => {
   }};
   return res.status(statusCode).json(body);
 });
+// ---- Subscriber management (owner only, webhook-secret protected) ----
+// The list is never public: every route requires the webhook secret
+// (x-webhook-secret header or ?secret=, same as the voice webhook).
+// Add/remove also sync the trial record's `subscribed` flag, so a
+// subscriber is exempt from the 10-minute trial limit.
+app.get("/admin/subscribers", async (req, res) => {
+  if (!isAuthorized(req)) return res.status(403).type("text/plain").send("forbidden");
+  try {
+    const rows = await supabase.listSubscribers({ includeInactive: req.query.all === "1" });
+    return res.json({ ok: true, count: rows.length, subscribers: rows });
+  } catch (err) {
+    console.error("❌ [Admin subscribers list]", safeErrorMeta(err));
+    return res.status(500).json({ ok: false, error: "subscriber list unavailable" });
+  }
+});
+
+app.get("/admin/subscribers/check", async (req, res) => {
+  if (!isAuthorized(req)) return res.status(403).type("text/plain").send("forbidden");
+  const phone = normalizePhone(req.query.phone || "");
+  if (!phone) return res.status(400).json({ ok: false, error: "valid phone required" });
+  try {
+    const row = await supabase.getSubscriber(phone);
+    // Effective validity: inside the month AND payment OK.
+    const subscribed = Boolean(row && row.status === "active" && row.active !== false && !row.expiredReason);
+    return res.json({ ok: true, phone, subscribed, subscriber: row || null });
+  } catch (err) {
+    console.error("❌ [Admin subscribers check]", safeErrorMeta(err));
+    return res.status(500).json({ ok: false, error: "subscriber check unavailable" });
+  }
+});
+
+app.post("/admin/subscribers", async (req, res) => {
+  if (!isAuthorized(req)) return res.status(403).type("text/plain").send("forbidden");
+  const phone = normalizePhone(req.body?.phone || "");
+  if (!phone) return res.status(400).json({ ok: false, error: "valid phone required" });
+  try {
+    const row = await supabase.addSubscriber(phone, {
+      notes: req.body?.notes || "",
+      source: req.body?.source || "api",
+      paymentStatus: req.body?.paymentStatus || "manual"
+    });
+    if (!row) return res.status(500).json({ ok: false, error: "could not add subscriber" });
+    return res.json({ ok: true, subscriber: row });
+  } catch (err) {
+    console.error("❌ [Admin subscribers add]", safeErrorMeta(err));
+    return res.status(500).json({ ok: false, error: "could not add subscriber" });
+  }
+});
+
+app.delete("/admin/subscribers", async (req, res) => {
+  if (!isAuthorized(req)) return res.status(403).type("text/plain").send("forbidden");
+  const phone = normalizePhone(req.query.phone || req.body?.phone || "");
+  if (!phone) return res.status(400).json({ ok: false, error: "valid phone required" });
+  try {
+    const removed = await supabase.removeSubscriber(phone);
+    if (!removed) return res.status(404).json({ ok: false, error: "subscriber not found" });
+    return res.json({ ok: true, phone, subscribed: false });
+  } catch (err) {
+    console.error("❌ [Admin subscribers remove]", safeErrorMeta(err));
+    return res.status(500).json({ ok: false, error: "could not remove subscriber" });
+  }
+});
+
+app.post("/admin/subscribers/renew", async (req, res) => {
+  if (!isAuthorized(req)) return res.status(403).type("text/plain").send("forbidden");
+  const phone = normalizePhone(req.body?.phone || "");
+  if (!phone) return res.status(400).json({ ok: false, error: "valid phone required" });
+  try {
+    const row = await supabase.renewSubscriber(phone, { source: req.body?.source || "api-renew" });
+    if (!row) return res.status(404).json({ ok: false, error: "subscriber not found, inactive, or payment failed" });
+    return res.json({ ok: true, subscriber: row });
+  } catch (err) {
+    console.error("❌ [Admin subscribers renew]", safeErrorMeta(err));
+    return res.status(500).json({ ok: false, error: "could not renew subscriber" });
+  }
+});
+
+// Owner marks a charge outcome manually (e.g. Grow Light dashboard says
+// the charge failed, or the owner collected cash and clears a failure).
+// paymentStatus: manual | paid | failed | cancelled. Failed/cancelled
+// lapse the subscription on the next call; paid/manual restore it
+// while the month is still live.
+app.post("/admin/subscribers/payment-status", async (req, res) => {
+  if (!isAuthorized(req)) return res.status(403).type("text/plain").send("forbidden");
+  const phone = normalizePhone(req.body?.phone || "");
+  const paymentStatus = String(req.body?.paymentStatus || "");
+  if (!phone || !["manual", "paid", "failed", "cancelled"].includes(paymentStatus)) {
+    return res.status(400).json({ ok: false, error: "valid phone and paymentStatus required" });
+  }
+  try {
+    const row = await supabase.setSubscriberPaymentStatus(phone, paymentStatus);
+    if (!row) return res.status(404).json({ ok: false, error: "subscriber not found" });
+    return res.json({ ok: true, subscriber: row });
+  } catch (err) {
+    console.error("❌ [Admin subscribers payment status]", safeErrorMeta(err));
+    return res.status(500).json({ ok: false, error: "could not set payment status" });
+  }
+});
+
+// ---- Billing webhook (Grow Light, when connected) ----
+// Point Grow Light's subscription webhook at POST /billing/webhook with
+// the webhook secret (same ?secret= / header as the voice webhook).
+// Events: payment_succeeded (charge went through: paid month extended),
+// payment_failed (charge failed: subscription lapses at once),
+// subscription_cancelled / card_expired (same lapse). Until Grow Light
+// is connected, the same effect is available manually via
+// POST /admin/subscribers/payment-status. Unknown events are ignored
+// (200) so the provider does not retry them forever.
+app.post("/billing/webhook", async (req, res) => {
+  if (!isAuthorized(req)) return res.status(403).type("text/plain").send("forbidden");
+  const body = req.body || {};
+  const event = String(body.event || body.type || "");
+  const phone = normalizePhone(body.phone || body.customer_phone || body.metadata?.phone || "");
+  if (!phone) return res.json({ ok: true, ignored: "no phone in webhook" });
+  try {
+    if (event === "payment_succeeded" || event === "subscription_charged" || event === "invoice_paid") {
+      const row = await supabase.recordPaymentSuccess(phone, { source: "billing-webhook" });
+      return res.json({ ok: true, event, subscriber: row || null });
+    }
+    if (event === "payment_failed" || event === "invoice_payment_failed" || event === "charge_failed") {
+      const row = await supabase.recordPaymentFailure(phone, { reason: event });
+      return res.json({ ok: true, event, subscriber: row || null });
+    }
+    if (event === "subscription_cancelled" || event === "subscription_canceled" || event === "card_expired") {
+      const row = await supabase.setSubscriberPaymentStatus(phone, "cancelled");
+      return res.json({ ok: true, event, subscriber: row || null });
+    }
+    return res.json({ ok: true, ignored: event || "unknown event" });
+  } catch (err) {
+    console.error("❌ [Billing webhook]", safeErrorMeta(err));
+    return res.status(500).json({ ok: false, error: "billing webhook failed" });
+  }
+});
+
+// ---- Phone DTMF subscriber menu (extension 8/4) ----
+// Same webhook-secret auth as the voice webhook; the handler itself
+// additionally requires the caller number to be an admin number.
+const subsAdminHandler = createSubsAdminHandler({
+  supabase, adminPhones: ADMIN_PHONES, isAuthorized, normalizePhone,
+  sanitizeYemotText, checkRateLimit
+});
+app.all("/subs-admin", subsAdminHandler);
+
 app.all("/", handleAudioRequest);
 app.all("/process-audio", handleAudioRequest);
 

@@ -3,6 +3,7 @@
 const crypto = require("crypto");
 const { createBoundedTtlMap } = require("../utils/runtime");
 const { extractLastFourDigits } = require("../utils/admin-followup");
+// (ניהול מנויים אינו דרך רוני — אין שימוש ב-utils/subscribers כאן.)
 
 function createContextService({ axios, supabase, safeErrorMeta, rankSemanticMemories, callGeminiSimple, fastModel }) {
   // Creates a short topic-only memory, never a replay of the caller's original wording.
@@ -467,7 +468,7 @@ function createAssistantTools(deps) {
   
   // Consent classification is isolated and unit-tested in utils/consent-answer.js.
   
-  const ADMIN_HELP_TEXT = "הפקודות: סטטיסטיקה, שיחות אחרונות ואחריהן ארבע ספרות, שגיאות אחרונות, סטטוס שירותים, חסום מספר, שחרר מספר, מחק זיכרון, כבה או הפעל חיפוש, מצב תחזוקה, בטל מצב תחזוקה, הודעה לכולם, בטל הודעה, החלף למודל מהיר, החלף למודל חכם, החלף למודל אוטומטי, צא ממצב מנהל. אחרי חסום או שחרר אפשר לומר את המספר בשורה נפרדת";
+  const ADMIN_HELP_TEXT = "הפקודות: סטטיסטיקה, שיחות אחרונות ואחריהן ארבע ספרות, שגיאות אחרונות, סטטוס שירותים, חסום מספר, שחרר מספר, מחק זיכרון, כבה או הפעל חיפוש, מצב תחזוקה, בטל מצב תחזוקה, הודעה לכולם, בטל הודעה, החלף למודל מהיר, החלף למודל חכם, החלף למודל אוטומטי, צא ממצב מנהל. אחרי חסום או שחרר אפשר לומר את המספר בשורה נפרדת. ניהול מנויים הוא בשלוחה 8 ואז 4, לא דרך רוני";
   
   async function checkServices(keys) {
     const check = async (name, fn) => {
@@ -562,6 +563,8 @@ function createAssistantTools(deps) {
         if (ok) localBannedUsers.set(normalizePhone(digitsInUtterance), true);
         return ok ? `המספר ${digitsInUtterance} נחסם` : "לא הצלחתי לשמור את החסימה במסד הנתונים";
       }
+
+      // ניהול מנויים אינו דרך רוני: שלוחה 8 ואז 4 (מקשים בלבד).
     }
   
     if (has("צא ממצב מנהל", "יציאה ממצב מנהל", "צא ממצב ניהול")) {
@@ -598,6 +601,11 @@ function createAssistantTools(deps) {
     }
     if (has("סטטוס")) return checkServices(keys);
   
+    // ניהול מנויים אינו דרך רוני: שלוחה 8 ואז 4 (מקשים בלבד).
+    if (has("הוסף מנוי", "בטל מנוי", "בדוק מנוי", "רשימת מנויים", "חדש מנוי", "חידוש מנוי", "כמה מנויים")) {
+      return "ניהול מנויים הוא בשלוחה 8 ואז 4, לא דרך רוני";
+    }
+
     // שחרור וחסימה: אם המספר נאמר באותה בקשה מבצעים מיד, אחרת מבקשים אותו בשלב הבא
     if (has("בטל חסימה", "שחרר מספר", "שחרר", "הסר חסימה")) {
       if (digitsInUtterance.length >= 9) {

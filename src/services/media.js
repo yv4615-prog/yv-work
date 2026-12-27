@@ -70,6 +70,46 @@ function createAudioService({ axios, ffmpeg, workDir, sanitizeYemotText, safeErr
     return `l-/${safeFolder}.f-${playbackName}`;
   }
 
+  // Keypad read: speak the prompt, then collect a single digit.
+  // Shape proven on the songs extension:
+  // read=t-<text>=<var>,,1,1,<timeout>,No,no,no,,<allowed digits dot-joined>,,Ok,<none value>
+  // The variable name must be fresh on every read in a call, or Yemot
+  // treats the read as already answered and resends the old digit.
+  function sendYemotKeypadResponse(res, text, varName, allowedDigits = ["1", "0"], timeoutSeconds = 15, noneValue = "end") {
+    const clean = sanitizeYemotText(text, 500) || "הקש אחד להמשך";
+    const safeVar = /^[A-Za-z][A-Za-z0-9_]*$/.test(String(varName || "")) ? String(varName) : "key1";
+    const allowed = (Array.isArray(allowedDigits) ? allowedDigits : ["1", "0"])
+      .map((d) => String(d).trim())
+      .filter((d) => /^[0-9*#]$/.test(d))
+      .join(".") || "1.0";
+    const timeout = Math.max(3, Math.min(120, Number.parseInt(timeoutSeconds, 10) || 15));
+    const none = /^[A-Za-z0-9_#*]+$/.test(String(noneValue || "")) ? String(noneValue) : "end";
+    res.set("Content-Type", "text/plain; charset=utf-8");
+    console.log(`🟣 [Yemot Keypad] מבקש מקש (${clean.length} תווי הנחיה)`);
+    return res.send(
+      "read=t-" + clean + "=" +
+      [safeVar, "", "1", "1", String(timeout), "No", "no", "no", "", allowed, "", "Ok", none].join(",")
+    );
+  }
+
+  // Speak a final message and end the call politely.
+  function sendYemotHangupResponse(res, text) {
+    const clean = sanitizeYemotText(text) || "תודה ולהתראות";
+    res.set("Content-Type", "text/plain; charset=utf-8");
+    console.log(`🟡 [Response Hangup] הודעת סיום (${clean.length} תווים)`);
+    return res.send(`id_list_message=t-${clean}&go_to_folder=hangup`);
+  }
+
+  // Transfer the caller to another extension with no announcement.
+  // Used for the trial-end "pay now" key (goes to the credit_card
+  // payment extension) and by the trial gate (allowed -> menu).
+  function sendYemotGoToFolder(res, folder) {
+    const safe = /^\/[0-9]+(\/[0-9]+)?$/.test(String(folder || "")) ? String(folder) : "/";
+    res.set("Content-Type", "text/plain; charset=utf-8");
+    console.log(`➡️ [Yemot GoTo] מעבר לשלוחה ${safe}`);
+    return res.send(`go_to_folder=${safe}`);
+  }
+
   function sendYemotFileResponse(res, folderNumber = "1", fileName = "000", returnFolder = "1") {
     res.set("Content-Type", "text/plain; charset=utf-8");
     const command = `id_list_message=${buildPlaybackReference(folderNumber, fileName)}&go_to_folder=/${returnFolder}`;
@@ -176,6 +216,36 @@ function createAudioService({ axios, ffmpeg, workDir, sanitizeYemotText, safeErr
     });
   }
   
+  // Google Cloud Text-to-Speech (paid, API key) — first layer.
+  // Key comes from env GOOGLE_TTS_API_KEY only, never from code.
+  // Voice from GOOGLE_TTS_VOICE, default he-IL-Wavenet-A (free tier).
+  // Any failure falls back to the free Translate endpoint below, per chunk.
+  async function synthesizeCloudTtsChunk(text, lang = "he") {
+    const apiKey = String(process.env.GOOGLE_TTS_API_KEY || "").trim();
+    if (!apiKey) throw new Error("GOOGLE_TTS_API_KEY not set");
+    if (String(process.env.GOOGLE_TTS_ENABLED || "true").toLowerCase() === "false") {
+      throw new Error("Cloud TTS disabled by GOOGLE_TTS_ENABLED=false");
+    }
+    const voiceName = String(process.env.GOOGLE_TTS_VOICE || "he-IL-Wavenet-A").trim();
+    const languageCode = lang === "he" ? "he-IL" : `${lang}-${lang.toUpperCase()}`;
+    const response = await axios.post(
+      `https://texttospeech.googleapis.com/v1/text:synthesize?key=${encodeURIComponent(apiKey)}`,
+      {
+        input: { text },
+        voice: { languageCode, name: voiceName },
+        audioConfig: { audioEncoding: "MP3" }
+      },
+      { timeout: 8000 }
+    );
+    const audioContent = response.data?.audioContent;
+    if (!audioContent) throw new Error("Cloud TTS returned no audioContent");
+    const buf = Buffer.from(audioContent, "base64");
+    if (!isUsableTtsSize(buf.byteLength, MIN_TTS_MP3_BYTES)) {
+      throw new Error(`Cloud TTS returned an empty audio file (${buf.byteLength} bytes)`);
+    }
+    return buf;
+  }
+
   async function generateAndUploadGoogleTtsUncached(text, token, fileBaseName, targetFolder = "1", lang = "he", trace = null) {
     const stepStart = Date.now();
     const uniqueId = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -191,8 +261,10 @@ function createAudioService({ axios, ffmpeg, workDir, sanitizeYemotText, safeErr
         throw new Error("Empty text passed to Google TTS");
       }
   
-      const chunks = chunkTextForTts(safeText);
-      console.log(`🧩 [Google-TTS] מחולק ל-${chunks.length} מקטעים`);
+      const cloudEnabled = !!String(process.env.GOOGLE_TTS_API_KEY || "").trim()
+        && String(process.env.GOOGLE_TTS_ENABLED || "true").toLowerCase() !== "false";
+      const chunks = chunkTextForTts(safeText, cloudEnabled ? 900 : TTS_CHUNK_CHARS);
+      console.log(`🧩 [Google-TTS] מחולק ל-${chunks.length} מקטעים${cloudEnabled ? " (Cloud TTS)" : " (Translate)"}`);
       const partWavFiles = chunks.map((_, i) => {
         const rawPath = path.join(WORK_DIR, `temp_raw_${fileBaseName}_${uniqueId}_${i}.mp3`);
         const partPath = path.join(WORK_DIR, `temp_part_${fileBaseName}_${uniqueId}_${i}.wav`);
@@ -209,18 +281,32 @@ function createAudioService({ axios, ffmpeg, workDir, sanitizeYemotText, safeErr
       const workers = Array.from({ length: workerCount }, (_, workerIndex) => (async () => {
         for (let i = workerIndex; i < chunks.length; i += workerCount) {
           const { rawPath, partPath } = partWavFiles[i];
-          const googleTtsUrl = `https://translate.google.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(chunks[i])}&tl=${lang}&client=tw-ob`;
           const fetchStartedAt = Date.now();
-          const response = await axios.get(googleTtsUrl, {
-            responseType: "arraybuffer",
-            headers: { "User-Agent": "Mozilla/5.0" },
-            timeout: 15000
-          });
-          googleFetchMs += Date.now() - fetchStartedAt;
-          if (!isUsableTtsSize(response.data?.byteLength, MIN_TTS_MP3_BYTES)) {
-            throw new Error(`Google TTS returned an empty audio file for chunk ${i} (${response.data?.byteLength || 0} bytes)`);
+          let audioData = null;
+          if (cloudEnabled) {
+            try {
+              audioData = await synthesizeCloudTtsChunk(chunks[i], lang);
+              console.log(`☁️ [Cloud-TTS] מקטע ${i} סונתז ב-Cloud TTS (${audioData.byteLength} bytes)`);
+            } catch (cloudErr) {
+              console.warn(`⚠️ [Cloud-TTS] מקטע ${i} נכשל, נופל ל-Translate:`, safeErrorMeta(cloudErr));
+            }
           }
-          fs.writeFileSync(rawPath, Buffer.from(response.data));
+          if (!audioData) {
+            const googleTtsUrl = `https://translate.google.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(chunks[i])}&tl=${lang}&client=tw-ob`;
+            const response = await axios.get(googleTtsUrl, {
+              responseType: "arraybuffer",
+              headers: { "User-Agent": "Mozilla/5.0" },
+              timeout: 15000
+            });
+            googleFetchMs += Date.now() - fetchStartedAt;
+            if (!isUsableTtsSize(response.data?.byteLength, MIN_TTS_MP3_BYTES)) {
+              throw new Error(`Google TTS returned an empty audio file for chunk ${i} (${response.data?.byteLength || 0} bytes)`);
+            }
+            audioData = Buffer.from(response.data);
+          } else {
+            googleFetchMs += Date.now() - fetchStartedAt;
+          }
+          fs.writeFileSync(rawPath, audioData);
           const convertStartedAt = Date.now();
           await convertToYemotWav(rawPath, partPath);
           wavConvertMs += Date.now() - convertStartedAt;
@@ -346,6 +432,9 @@ function createAudioService({ axios, ffmpeg, workDir, sanitizeYemotText, safeErr
   return {
     sendYemotReadResponse,
     sendYemotTtsResponse,
+    sendYemotKeypadResponse,
+    sendYemotHangupResponse,
+    sendYemotGoToFolder,
     sendYemotFileResponse,
     buildPlaybackReference,
     convertToYemotWav,
@@ -353,6 +442,7 @@ function createAudioService({ axios, ffmpeg, workDir, sanitizeYemotText, safeErr
     concatWavFiles,
     isUsableTtsSize,
     isUsableTtsWav,
+    synthesizeCloudTtsChunk,
     generateAndUploadGoogleTts
   };
 }

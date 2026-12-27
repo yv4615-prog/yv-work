@@ -4,6 +4,8 @@
 
 const axios = require("axios");
 const { safeErrorMeta } = require("../utils/security");
+const { normalizeTrialRecord } = require("../utils/trial");
+const { normalizeSubscriberPhone, normalizeSubscriberRecord, addOneMonth, isSubscriberActive, normalizePaymentStatus } = require("../utils/subscribers");
 const { rankConversationMemories } = require("../utils/conversation");
 
 const configuredUrl = String(process.env.SUPABASE_URL || "").replace(/\/+$/, "");
@@ -590,7 +592,7 @@ async function getMemoryFactsDetailed(phone, limit = 12) {
     // Keep durable structured facts separate from vector embeddings. Otherwise recent
     // semantic_memory rows can consume the 20-row cap and hide project decisions/preferences.
     const response = await http.get("/memory_facts", { params: {
-      phone: `eq.${phone}`, category: "neq.semantic_memory",
+      phone: `eq.${phone}`, and: "(category.neq.semantic_memory,category.neq.trial_usage)",
       select: "category,fact_key,content,updated_at", order: "updated_at.desc",
       limit: Math.min(Math.max(Number(limit) || 12, 1), 20)
     }, timeout: 4000 });
@@ -728,6 +730,474 @@ async function telemetrySummary(hours = 24) {
   } catch (err) { return { enabled: true, error: String(safeErrorMeta(err)).slice(0, 160), events: 0, components: {} }; }
 }
 
+// ---------- ניסיון חינם (trial usage) ----------
+// Preferred store is a dedicated public.trial_usage table (see
+// supabase/migrations/*_trial_usage.sql). Until that migration is applied
+// in the hosted project, fall back to memory_facts rows with
+// category='trial_usage' so the trial works with the existing schema and
+// the existing service-role key (PostgREST cannot run DDL).
+let trialTableAvailable = null; // null=unknown, true/false once probed
+
+function isMissingTableError(err) {
+  const status = err?.response?.status;
+  const code = String(err?.response?.data?.code || "");
+  return status === 404 || code === "42P01" || code === "PGRST205";
+}
+
+// PostgREST PGRST204: the table exists but a column from the newer
+// migration (starts_at / expires_at / payment_status) is not there yet.
+// Same degraded mode as a missing table: use the memory_facts fallback,
+// which stores the same fields as JSON.
+function isMissingColumnError(err) {
+  return String(err?.response?.data?.code || "") === "PGRST204";
+}
+
+function isSubscriberStoreDegraded(err) {
+  return isMissingTableError(err) || isMissingColumnError(err);
+}
+
+async function getTrialUsage(phone) {
+  if (!ENABLED || !phone) return null;
+  if (trialTableAvailable !== false) {
+    try {
+      const response = await http.get("/trial_usage", {
+        params: { phone: `eq.${phone}`, select: "*", limit: 1 },
+        timeout: 4000
+      });
+      trialTableAvailable = true;
+      return response.data?.[0] || null;
+    } catch (err) {
+      if (!isMissingTableError(err)) throw err;
+      trialTableAvailable = false;
+    }
+  }
+  const response = await http.get("/memory_facts", {
+    params: {
+      phone: `eq.${phone}`, category: "eq.trial_usage", fact_key: "eq.usage",
+      select: "content,updated_at", limit: 1
+    },
+    timeout: 4000
+  });
+  const row = response.data?.[0];
+  if (!row) return null;
+  try {
+    return { ...JSON.parse(row.content), updatedAt: row.updated_at };
+  } catch (_) {
+    return null;
+  }
+}
+
+async function saveTrialUsage(phone, record) {
+  if (!ENABLED || !phone || !record) return false;
+  const nowIso = new Date().toISOString();
+  if (trialTableAvailable !== false) {
+    try {
+      await http.post("/trial_usage", {
+        phone,
+        used_seconds: Math.max(0, Math.round(record.usedSeconds || 0)),
+        welcomed: Boolean(record.welcomed),
+        warned: Boolean(record.warned),
+        subscribed: Boolean(record.subscribed),
+        first_seen_at: record.firstSeenAt || nowIso,
+        updated_at: nowIso
+      }, { headers: { Prefer: "resolution=merge-duplicates" }, params: { on_conflict: "phone" }, timeout: 4000 });
+      trialTableAvailable = true;
+      return true;
+    } catch (err) {
+      if (!isMissingTableError(err)) {
+        console.warn("⚠️ [Trial save]", safeErrorMeta(err));
+        return false;
+      }
+      trialTableAvailable = false;
+    }
+  }
+  try {
+    const content = JSON.stringify({
+      usedSeconds: Math.max(0, Math.round(record.usedSeconds || 0)),
+      welcomed: Boolean(record.welcomed),
+      warned: Boolean(record.warned),
+      subscribed: Boolean(record.subscribed),
+      subscriberExpired: Boolean(record.subscriberExpired),
+      subscriberExpiredReason: record.subscriberExpiredReason || null,
+      firstSeenAt: record.firstSeenAt || nowIso
+    });
+    await http.post("/memory_facts", {
+      phone, category: "trial_usage", fact_key: "usage", content, updated_at: nowIso
+    }, { headers: { Prefer: "resolution=merge-duplicates" }, params: { on_conflict: "phone,category,fact_key" }, timeout: 4000 });
+    return true;
+  } catch (err) {
+    console.warn("⚠️ [Trial save]", safeErrorMeta(err));
+    return false;
+  }
+}
+
+// ---------- מנויים (15 ש"ח/חודש, פטורים ממגבלת הניסיון) ----------
+// Preferred store is a dedicated public.subscribers table (see
+// supabase/migrations/*_subscribers.sql). Until that migration is applied
+// in the hosted project, fall back to memory_facts rows with
+// category='subscriber' so subscriber management works with the existing
+// schema and the existing service-role key (PostgREST cannot run DDL).
+// Adding a subscriber also sets the trial record's `subscribed` flag so
+// the call flow exempts the number; removing clears it again. The flag
+// is only a cache: the call flow re-checks the row (expiry + payment
+// status) on every call, so a lapsed subscription stops exempting even
+// if the flag was never cleared (see routes/voice.js loadTrialRecord).
+// Manual subscribers are valid exactly one month from the add date;
+// renewSubscriber() extends by one more month from the current expiry
+// (or from now, if already lapsed).
+let subscriberTableAvailable = null; // null=unknown, true/false once probed
+
+async function syncTrialSubscribed(phone, subscribed) {
+  try {
+    const stored = await getTrialUsage(phone);
+    if (!stored && !subscribed) return true;
+    const record = normalizeTrialRecord(stored);
+    record.subscribed = Boolean(subscribed);
+    if (!subscribed) {
+      record.subscriberExpired = false;
+      record.subscriberExpiredReason = null;
+    }
+    return await saveTrialUsage(phone, record);
+  } catch (err) {
+    console.warn("⚠️ [Subscriber trial sync]", safeErrorMeta(err));
+    return false;
+  }
+}
+
+async function getSubscriberFallback(phone) {
+  const response = await http.get("/memory_facts", {
+    params: {
+      phone: `eq.${phone}`, category: "eq.subscriber", fact_key: `eq.${phone}`,
+      select: "fact_key,content,updated_at", limit: 1
+    },
+    timeout: 4000
+  });
+  return normalizeSubscriberRecord(response.data?.[0]);
+}
+
+async function saveSubscriberFallback(record) {
+  const content = JSON.stringify({
+    status: record.status,
+    addedAt: record.addedAt,
+    startsAt: record.startsAt,
+    expiresAt: record.expiresAt,
+    paymentStatus: record.paymentStatus,
+    lastPaymentAt: record.lastPaymentAt,
+    lastPaymentFailureAt: record.lastPaymentFailureAt,
+    notes: record.notes,
+    source: record.source
+  });
+  await http.post("/memory_facts", {
+    phone: record.phone, category: "subscriber", fact_key: record.phone,
+    content, updated_at: record.updatedAt
+  }, { headers: { Prefer: "resolution=merge-duplicates" }, params: { on_conflict: "phone,category,fact_key" }, timeout: 4000 });
+}
+
+async function writeSubscriberRow(record) {
+  // Returns true when the dedicated table accepted the row.
+  if (subscriberTableAvailable === false) return false;
+  try {
+    await http.post("/subscribers", {
+      phone: record.phone, status: record.status,
+      added_at: record.addedAt, updated_at: record.updatedAt,
+      starts_at: record.startsAt, expires_at: record.expiresAt,
+      payment_status: record.paymentStatus,
+      last_payment_at: record.lastPaymentAt,
+      last_payment_failure_at: record.lastPaymentFailureAt,
+      notes: record.notes, source: record.source
+    }, { headers: { Prefer: "resolution=merge-duplicates" }, params: { on_conflict: "phone" }, timeout: 4000 });
+    subscriberTableAvailable = true;
+    return true;
+  } catch (err) {
+    if (!isSubscriberStoreDegraded(err)) throw err;
+    subscriberTableAvailable = false;
+    return false;
+  }
+}
+
+async function saveSubscriber(record) {
+  const wroteTable = await writeSubscriberRow(record);
+  if (!wroteTable) await saveSubscriberFallback(record);
+  return record;
+}
+
+async function addSubscriber(phone, { notes = "", source = "", paymentStatus = "manual" } = {}) {
+  const digits = normalizeSubscriberPhone(phone);
+  if (!ENABLED || !digits) return null;
+  const nowIso = new Date().toISOString();
+  const existing = await getSubscriber(digits).catch(() => null);
+  // Idempotent: an already-valid subscriber keeps its current month.
+  // Renewal is a separate action (renewSubscriber, phone key 4).
+  if (existing && isSubscriberActive(existing, nowIso)) return existing;
+  const record = {
+    phone: digits,
+    status: "active",
+    addedAt: existing?.addedAt || nowIso,
+    startsAt: nowIso,
+    expiresAt: addOneMonth(nowIso),
+    paymentStatus: normalizePaymentStatus(paymentStatus),
+    lastPaymentAt: existing?.lastPaymentAt || null,
+    lastPaymentFailureAt: null,
+    updatedAt: nowIso,
+    notes: String(notes || "").slice(0, 200),
+    source: String(source || "").slice(0, 60)
+  };
+  try {
+    await saveSubscriber(record);
+  } catch (err) {
+    console.warn("⚠️ [Subscriber add]", safeErrorMeta(err));
+    return null;
+  }
+  await syncTrialSubscribed(digits, true);
+  return normalizeSubscriberRecord(record, nowIso);
+}
+
+async function renewSubscriber(phone, { source = "phone-renew" } = {}) {
+  const digits = normalizeSubscriberPhone(phone);
+  if (!ENABLED || !digits) return null;
+  const nowIso = new Date().toISOString();
+  const existing = await getSubscriber(digits).catch(() => null);
+  if (!existing || existing.status !== "active") return null;
+  // Still valid: extend from the current expiry. Lapsed: a fresh month
+  // starts now. A payment-failed / cancelled row cannot be renewed
+  // until the payment status is fixed (recordPaymentSuccess does that).
+  if (existing.paymentStatus === "failed" || existing.paymentStatus === "cancelled") return null;
+  const base = existing.expiresAt && new Date(existing.expiresAt).getTime() > Date.now()
+    ? existing.expiresAt : nowIso;
+  const record = {
+    ...existing,
+    startsAt: existing.expiresAt && new Date(existing.expiresAt).getTime() > Date.now()
+      ? existing.startsAt : nowIso,
+    expiresAt: addOneMonth(base),
+    updatedAt: nowIso,
+    source: String(source || existing.source || "").slice(0, 60)
+  };
+  try {
+    await saveSubscriber(record);
+  } catch (err) {
+    console.warn("⚠️ [Subscriber renew]", safeErrorMeta(err));
+    return null;
+  }
+  await syncTrialSubscribed(digits, true);
+  return normalizeSubscriberRecord(record, nowIso);
+}
+
+// Mark a monthly charge as failed (Grow Light webhook, or the owner
+// marking it manually). Takes effect on the very next call: the
+// subscription lapses at once and the caller falls back to trial.
+async function recordPaymentFailure(phone, { reason = "charge_failed" } = {}) {
+  const digits = normalizeSubscriberPhone(phone);
+  if (!ENABLED || !digits) return null;
+  const nowIso = new Date().toISOString();
+  const existing = await getSubscriber(digits).catch(() => null);
+  if (!existing) return null;
+  const record = {
+    ...existing,
+    paymentStatus: "failed",
+    lastPaymentFailureAt: nowIso,
+    updatedAt: nowIso,
+    notes: String(reason || "charge_failed").slice(0, 200)
+  };
+  try {
+    await saveSubscriber(record);
+  } catch (err) {
+    console.warn("⚠️ [Subscriber payment failure]", safeErrorMeta(err));
+    return null;
+  }
+  await syncTrialSubscribed(digits, false);
+  return normalizeSubscriberRecord(record, nowIso);
+}
+
+// A charge went through (Grow Light webhook): the month is paid, the
+// subscription is live again, and the paid month runs from the current
+// expiry (or from now if it had already lapsed).
+async function recordPaymentSuccess(phone, { source = "billing-webhook" } = {}) {
+  const digits = normalizeSubscriberPhone(phone);
+  if (!ENABLED || !digits) return null;
+  const nowIso = new Date().toISOString();
+  const existing = await getSubscriber(digits).catch(() => null);
+  if (!existing) return null;
+  const base = existing.expiresAt && new Date(existing.expiresAt).getTime() > Date.now()
+    ? existing.expiresAt : nowIso;
+  const record = {
+    ...existing,
+    status: "active",
+    paymentStatus: "paid",
+    lastPaymentAt: nowIso,
+    lastPaymentFailureAt: null,
+    startsAt: existing.expiresAt && new Date(existing.expiresAt).getTime() > Date.now()
+      ? existing.startsAt : nowIso,
+    expiresAt: addOneMonth(base),
+    updatedAt: nowIso,
+    source: String(source || existing.source || "").slice(0, 60)
+  };
+  try {
+    await saveSubscriber(record);
+  } catch (err) {
+    console.warn("⚠️ [Subscriber payment success]", safeErrorMeta(err));
+    return null;
+  }
+  await syncTrialSubscribed(digits, true);
+  return normalizeSubscriberRecord(record, nowIso);
+}
+
+// Directly set the payment status (admin REST only): 'manual' | 'paid' |
+// 'failed' | 'cancelled'. Failed/cancelled lapse the subscription at
+// once; paid/manual restore the trial exemption if the month is live.
+async function setSubscriberPaymentStatus(phone, paymentStatus) {
+  const digits = normalizeSubscriberPhone(phone);
+  if (!ENABLED || !digits) return null;
+  const nowIso = new Date().toISOString();
+  const existing = await getSubscriber(digits).catch(() => null);
+  if (!existing) return null;
+  const normalized = normalizePaymentStatus(paymentStatus);
+  const record = {
+    ...existing,
+    paymentStatus: normalized,
+    lastPaymentFailureAt: normalized === "failed" ? nowIso : existing.lastPaymentFailureAt,
+    updatedAt: nowIso
+  };
+  try {
+    await saveSubscriber(record);
+  } catch (err) {
+    console.warn("⚠️ [Subscriber payment status]", safeErrorMeta(err));
+    return null;
+  }
+  const effective = normalizeSubscriberRecord(record, nowIso);
+  await syncTrialSubscribed(digits, effective.active);
+  return effective;
+}
+
+// Append a short tag (e.g. a Yemot approval number, `yemot:<approval>`)
+// to a subscriber row's notes, for idempotency of the Yemot billing
+// hook: a repeated delivery of the same approval must never extend
+// the paid month twice.
+async function appendSubscriberNote(phone, tag) {
+  const digits = normalizeSubscriberPhone(phone);
+  const cleanTag = String(tag || "").trim().slice(0, 60);
+  if (!ENABLED || !digits || !cleanTag) return null;
+  const nowIso = new Date().toISOString();
+  const existing = await getSubscriber(digits).catch(() => null);
+  if (!existing) return null;
+  if (String(existing.notes || "").includes(cleanTag)) return existing;
+  const record = {
+    ...existing,
+    notes: String(existing.notes ? `${existing.notes} ${cleanTag}` : cleanTag).slice(0, 200),
+    updatedAt: nowIso
+  };
+  try {
+    await saveSubscriber(record);
+  } catch (err) {
+    console.warn("⚠️ [Subscriber note]", safeErrorMeta(err));
+    return null;
+  }
+  return normalizeSubscriberRecord(record, nowIso);
+}
+
+async function removeSubscriber(phone) {
+  const digits = normalizeSubscriberPhone(phone);
+  if (!ENABLED || !digits) return false;
+  const nowIso = new Date().toISOString();
+  const existing = await getSubscriber(digits).catch(() => null);
+  if (!existing) return false;
+  const record = { ...existing, status: "inactive", updatedAt: nowIso };
+  // Keep the table path simple: status flip via PATCH when the table is
+  // available, otherwise the fallback row.
+  if (subscriberTableAvailable !== false) {
+    try {
+      const response = await http.patch("/subscribers",
+        { status: "inactive", updated_at: nowIso },
+        { params: { phone: `eq.${digits}` }, headers: { Prefer: "return=representation" }, timeout: 4000 });
+      subscriberTableAvailable = true;
+      if (!Array.isArray(response.data) || response.data.length === 0) return false;
+    } catch (err) {
+      if (!isSubscriberStoreDegraded(err)) {
+        console.warn("⚠️ [Subscriber remove]", safeErrorMeta(err));
+        return false;
+      }
+      subscriberTableAvailable = false;
+      try {
+        await saveSubscriberFallback(record);
+      } catch (fallbackErr) {
+        console.warn("⚠️ [Subscriber remove fallback]", safeErrorMeta(fallbackErr));
+        return false;
+      }
+    }
+  } else {
+    try {
+      await saveSubscriberFallback(record);
+    } catch (err) {
+      console.warn("⚠️ [Subscriber remove fallback]", safeErrorMeta(err));
+      return false;
+    }
+  }
+  await syncTrialSubscribed(digits, false);
+  return true;
+}
+
+async function getSubscriber(phone) {
+  const digits = normalizeSubscriberPhone(phone);
+  if (!ENABLED || !digits) return null;
+  if (subscriberTableAvailable !== false) {
+    try {
+      const response = await http.get("/subscribers", {
+        params: { phone: `eq.${digits}`, select: "*", limit: 1 },
+        timeout: 4000
+      });
+      subscriberTableAvailable = true;
+      return normalizeSubscriberRecord(response.data?.[0]);
+    } catch (err) {
+      if (!isSubscriberStoreDegraded(err)) throw err;
+      subscriberTableAvailable = false;
+    }
+  }
+  try {
+    return await getSubscriberFallback(digits);
+  } catch (err) {
+    console.warn("⚠️ [Subscriber get]", safeErrorMeta(err));
+    return null;
+  }
+}
+
+async function isSubscriber(phone) {
+  const row = await getSubscriber(phone).catch(() => null);
+  // Effective validity: active AND inside its month AND payment OK.
+  return Boolean(row && isSubscriberActive(row));
+}
+
+async function listSubscribers({ includeInactive = false } = {}) {
+  if (!ENABLED) return [];
+  if (subscriberTableAvailable !== false) {
+    try {
+      const params = { select: "*", order: "added_at.asc", limit: 500 };
+      if (!includeInactive) params.status = "eq.active";
+      const response = await http.get("/subscribers", { params, timeout: 5000 });
+      subscriberTableAvailable = true;
+      return (Array.isArray(response.data) ? response.data : [])
+        .map((row) => normalizeSubscriberRecord(row))
+        .filter(Boolean);
+    } catch (err) {
+      if (!isSubscriberStoreDegraded(err)) throw err;
+      subscriberTableAvailable = false;
+    }
+  }
+  try {
+    const response = await http.get("/memory_facts", {
+      params: {
+        phone: "not.is.null", category: "eq.subscriber",
+        select: "fact_key,content,updated_at", order: "updated_at.asc", limit: 500
+      },
+      timeout: 5000
+    });
+    return (Array.isArray(response.data) ? response.data : [])
+      .map((row) => normalizeSubscriberRecord(row))
+      .filter((row) => row && (includeInactive || row.status === "active"));
+  } catch (err) {
+    console.warn("⚠️ [Subscriber list]", safeErrorMeta(err));
+    return [];
+  }
+}
+
 // ---------- התקדמות בתרגול שפה (language_progress) ----------
 async function loadProgress(phone, language = "en") {
   if (!ENABLED || !phone) return null;
@@ -820,5 +1290,17 @@ module.exports = {
   completeUserTask,
   markTaskPrompted,
   updateUserTask,
-  cancelUserTask
+  cancelUserTask,
+  getTrialUsage,
+  saveTrialUsage,
+  addSubscriber,
+  renewSubscriber,
+  recordPaymentFailure,
+  recordPaymentSuccess,
+  setSubscriberPaymentStatus,
+  removeSubscriber,
+  getSubscriber,
+  isSubscriber,
+  listSubscribers,
+  appendSubscriberNote
 };
