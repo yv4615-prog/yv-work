@@ -19,7 +19,7 @@
 
 // Cash only (2026-12-27): card clearing was removed from the line at
 // the owner's request; a subscription is 18 NIS/month paid in cash to
-// the system admin (cash subscribers are managed in extension 8/4).
+// the system admin (cash subscribers are managed in extension 9/3/4).
 const DEFAULT_PAYMENT_INSTRUCTIONS =
   "התשלום הוא במזומן מול מנהל המערכת";
 

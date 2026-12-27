@@ -1,6 +1,6 @@
 "use strict";
 
-// Phone DTMF menu for subscriber management (extension 8/4).
+// Phone DTMF menu for subscriber management (extension 9/3/4).
 // Reached by dialling 8 then 4 (unannounced, like 8/9). NOT via Roni.
 //
 // Owner-only, two layers: the Yemot extension carries a whitelist with

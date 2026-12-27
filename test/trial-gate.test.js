@@ -554,12 +554,16 @@ test("trial/gate root: fresh caller hears the menu read, never go_to_folder=/", 
   assert.doesNotMatch(res.body, /go_to_folder=\//);
 });
 
-test("trial/gate root: menu digits route to /0-/9 like the native menu", async () => {
+test("trial/gate root: menu digits route to /0-/9 like the native menu (6/7/8 under 9)", async () => {
   const { handler } = makeGate(fakeSupabase());
+  const expected = {
+    0: "/0", 1: "/1", 2: "/2", 3: "/3", 4: "/4",
+    5: "/5", 6: "/9/1", 7: "/9/2", 8: "/9/3", 9: "/9"
+  };
   for (const digit of ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]) {
     const res = fakeRes();
     await handler.gateHandler(authedReq({ ApiPhone: OTHER_PHONE, SHL: "root", rootKey1: digit }), res);
-    assert.equal(res.body, `go_to_folder=/${digit}`, `digit ${digit}`);
+    assert.equal(res.body, `go_to_folder=${expected[digit]}`, `digit ${digit}`);
   }
 });
 
@@ -615,10 +619,10 @@ test("trial/gate root: blocked keys 1=hangup, 2=repeat, 7=voicemail, 8=answers, 
   assert.match(res.body, /המנוי הוא 18 שקלים לחודש/);
   res = fakeRes();
   await handler.gateHandler(authedReq({ ApiPhone: TEST_PHONE, SHL: "root", gateKey2: "7" }), res);
-  assert.equal(res.body, "go_to_folder=/7");
+  assert.equal(res.body, "go_to_folder=/9/2");
   res = fakeRes();
   await handler.gateHandler(authedReq({ ApiPhone: TEST_PHONE, SHL: "root", gateKey1: "8" }), res);
-  assert.equal(res.body, "go_to_folder=/8");
+  assert.equal(res.body, "go_to_folder=/9/3");
   res = fakeRes();
   await handler.gateHandler(authedReq({ ApiPhone: TEST_PHONE, SHL: "root", gateKey1: "0" }), res);
   assert.match(res.body, /go_to_folder=hangup/);

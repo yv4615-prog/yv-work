@@ -139,11 +139,11 @@ test("normalizeSubscriberRecord carries dates, payment status and effective vali
   assert.equal(row.expiredReason, "payment_failed");
 });
 
-test("admin voice: subscriber commands redirect to extension 8/4, never manage via Roni", async () => {
+test("admin voice: subscriber commands redirect to extension 9/3/4, never manage via Roni", async () => {
   const { handleAdminCommand } = makeTools(makeStore());
   for (const phrase of ["הוסף מנוי 0501234567", "בטל מנוי 0501234567", "בדוק מנוי 0501234567", "רשימת מנויים", "כמה מנויים"]) {
     const reply = await handleAdminCommand({ norm: phrase, session: {}, keys: {} });
-    assert.match(reply, /שלוחה 8 ואז 4/);
+    assert.match(reply, /שלוחה 9, ואז 3 ואז 4/);
   }
   assert.equal(await makeStore().get("0501234567"), null);
 });

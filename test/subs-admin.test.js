@@ -1,6 +1,6 @@
 "use strict";
 
-// Phone DTMF subscriber menu (extension 8/4): drives the handler the
+// Phone DTMF subscriber menu (extension 9/3/4): drives the handler the
 // way Yemot does, one request per read, with all previous read values
 // accumulated in the params (like trialKeyN / path_N).
 

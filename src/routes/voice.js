@@ -756,7 +756,7 @@ function createVoiceHandler(deps) {
       if (memoryWrites.length) await Promise.all(memoryWrites);
   
       // Subscriber management is NOT via Roni: the owner manages
-      // subscribers from the phone menu on extension 8/4 (DTMF only).
+      // subscribers from the phone menu on extension 9/3/4 (DTMF only).
 
       if (!userSession.isAdminAuthenticated && !userSession.awaitingAdminPassword && isAdminUser && config.adminLoginTriggers.some((t) => normalizedTranscription.includes(t))) {
         if (!ADMIN_PASSWORD) {

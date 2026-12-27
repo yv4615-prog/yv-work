@@ -13,7 +13,7 @@
 // - A manually added subscriber is valid for exactly one calendar month
 //   from the add date (startsAt -> expiresAt). After that the
 //   subscription lapses automatically; the owner renews it manually
-//   from the phone (extension 8/4, key 4) for one more month.
+//   from the phone (extension 9/3/4, key 4) for one more month.
 // - If the monthly card charge fails / is cancelled / the card expired,
 //   paymentStatus becomes 'failed' / 'cancelled' and the subscription
 //   lapses at once, even inside its month. The caller then falls back

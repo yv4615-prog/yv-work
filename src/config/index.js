@@ -31,7 +31,7 @@ module.exports = {
   adminLogoutTriggers: ["צא ממצב מנהל", "יציאה ממצב מנהל", "צא ממצב ניהול"],
 
   // Subscriber management is NOT via Roni: the owner manages
-  // subscribers from the phone menu on extension 8/4 (DTMF only).
+  // subscribers from the phone menu on extension 9/3/4 (DTMF only).
   // No spoken trigger opens it from Roni (user decision 2026-12-26).
 
   // ביטויים שמבקשים חיפוש במפורש. מילות שאלה כלליות אינן מפעילות חיפוש.

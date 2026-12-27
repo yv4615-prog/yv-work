@@ -542,7 +542,7 @@ app.post("/billing/webhook", async (req, res) => {
   }
 });
 
-// ---- Phone DTMF subscriber menu (extension 8/4) ----
+// ---- Phone DTMF subscriber menu (extension 9/3/4) ----
 // Same webhook-secret auth as the voice webhook; the handler itself
 // additionally requires the caller number to be an admin number.
 const subsAdminHandler = createSubsAdminHandler({

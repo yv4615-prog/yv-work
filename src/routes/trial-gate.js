@@ -14,7 +14,7 @@
 // go straight to the menu; blocked callers hear the tasting-day
 // message (cash only since 2026-12-27: card clearing removed,
 // subscription is 18 NIS/month in cash via the system admin, cash
-// subscribers are managed in extension 8/4) with a keypad: 2 = hear
+// subscribers are managed in extension 9/3/4) with a keypad: 2 = hear
 // the instructions again, 0 / timeout = goodbye. There is no payment
 // key: a blocked caller who wants to subscribe contacts the admin.
 //
@@ -34,13 +34,13 @@
 // itself: it plays the Muse-voice menu file (f-M1000, same file the
 // native menu played) inside a digit read and routes the pressed
 // digit to /0-/9, exactly like the native menu did. Blocked callers
-// get the same trial-end keypad, plus a silent safety valve: 7/8 still
-// route to voicemail/answers (both whitelist-only in Yemot, so a
+// get the same trial-end keypad, plus a silent safety valve: 9/2 and
+// 9/3 still route to voicemail/answers (both whitelist-only in Yemot, so a
 // non-owner pressing them is hung up by the whitelist exactly as
 // from the native menu, while the owner always reaches them even if
 // exemption were misconfigured). Every failure path at root fails
 // open to the menu — a gate error must never silence the whole line,
-// and 7/8 must never be blocked.
+// and 9/2, 9/3 must never be blocked.
 //
 // POST /billing/yemot — webhook-secret protected. Called by the
 // payment poller when Yemot writes a successful deal to the payment
@@ -74,9 +74,11 @@ const ROOT_MENU_TIMEOUT_SECONDS = 10;
 const ROOT_MENU_MAX_ROUNDS = 2;
 // Root-menu digit -> folder. 0 is the admin_login extension, exactly
 // as the native menu routed it (root had Admin=0, sub-extension 0).
+// 6/7/8 moved under the admin menu (9) on 2026-12-27: 6 -> 9/1
+// (Gemini bot), 7 -> 9/2 (voicemail), 8 -> 9/3 (answers).
 const ROOT_DIGIT_FOLDERS = {
   0: "/0", 1: "/1", 2: "/2", 3: "/3", 4: "/4",
-  5: "/5", 6: "/6", 7: "/7", 8: "/8", 9: "/9"
+  5: "/5", 6: "/9/1", 7: "/9/2", 8: "/9/3", 9: "/9"
 };
 
 function createTrialGateHandler(deps) {
@@ -258,13 +260,13 @@ function createTrialGateHandler(deps) {
         }
         // Locked prompt: 0 returns to the main menu.
         if (kind === "locked" && pressed === "0") return sendGoTo(res, "/");
-        // Root safety valve: 7/8 (voicemail/answers) are never blocked.
+        // Root safety valve: 9/2, 9/3 (voicemail/answers) are never blocked.
         // Both are whitelist-only in Yemot, so a non-owner pressing
         // them is hung up by the whitelist exactly as from the native
         // menu; the owner reaches them even if exemption were
         // misconfigured. Other extensions keep the plain hangup.
-        if (isRoot && pressed === "7") return sendGoTo(res, "/7");
-        if (isRoot && pressed === "8") return sendGoTo(res, "/8");
+        if (isRoot && pressed === "7") return sendGoTo(res, "/9/2");
+        if (isRoot && pressed === "8") return sendGoTo(res, "/9/3");
         return sendHangup(res, goodbyeMessage());
       }
 
