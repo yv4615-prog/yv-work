@@ -7,6 +7,12 @@
 // (shared store) and routes/trial-gate.js (GET /trial/check,
 // GET /trial/gate) for the cross-extension wiring.
 //
+// Partial trial (2026-12-27, owner's decision): Roni (1), news (2)
+// and info (5) are open during the trial; songs (3) and podcasts (4)
+// are subscriber-only — a trial caller entering them hears the locked
+// message (lockedMessage below) and consumes NO trial time.
+// Subscribers, owners/admins and TRIAL_EXEMPT_PHONES use everything.
+//
 // Exhaustion is only ever checked at the start of a webhook turn, never
 // while an answer is being generated or played, so a caller always hears
 // the current answer to the end before the trial-end message.
@@ -16,6 +22,16 @@
 // the system admin (cash subscribers are managed in extension 8/4).
 const DEFAULT_PAYMENT_INSTRUCTIONS =
   "התשלום הוא במזומן מול מנהל המערכת";
+
+// Extensions that are subscriber-only during the trial (locked):
+// songs (3) and podcasts (4). Roni (1), news (2) and info (5) are
+// open in the trial. Anything else (root, empty, unknown) is open —
+// locking must never happen by accident.
+const TRIAL_LOCKED_EXTS = new Set(["3", "4"]);
+
+function isTrialLockedExt(ext) {
+  return TRIAL_LOCKED_EXTS.has(String(ext || "").trim());
+}
 
 function parsePositiveNumber(value, fallback) {
   const n = Number.parseFloat(String(value ?? "").trim());
@@ -180,12 +196,31 @@ function paymentRepeatMessage(config) {
   );
 }
 
+// Heard by a trial caller (trial minutes left, not a subscriber)
+// entering songs (3) or podcasts (4): those extensions are
+// subscriber-only during the trial. No trial time is consumed by the
+// locked message itself. Keypad: 2 = hear it again, 0 = back to the
+// main menu. The same text is re-issued on repeat.
+function lockedMessage(config, ext) {
+  const e = String(ext || "").trim();
+  const subject = e === "3" ? "השירים פתוחים למנויים בלבד"
+    : e === "4" ? "הפודקאסטים פתוחים למנויים בלבד"
+    : "השלוחה הזו פתוחה למנויים בלבד";
+  return (
+    `${subject}. ` +
+    `מנוי ב${config.priceNis} שקלים לחודש, בתשלום במזומן מול מנהל המערכת. ` +
+    `להאזנה חוזרת הקישו 2, לחזרה לתפריט הראשי הקישו 0`
+  );
+}
+
 function goodbyeMessage() {
   return "תודה שהתנסית. להתראות";
 }
 
 module.exports = {
   DEFAULT_PAYMENT_INSTRUCTIONS,
+  TRIAL_LOCKED_EXTS,
+  isTrialLockedExt,
   getTrialConfig,
   emptyTrialRecord,
   normalizeTrialRecord,
@@ -197,5 +232,6 @@ module.exports = {
   subscriberExpiredNotice,
   expiredEndMessage,
   paymentRepeatMessage,
+  lockedMessage,
   goodbyeMessage
 };

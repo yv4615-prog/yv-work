@@ -9,6 +9,13 @@
 // Roni voice flow, GET /trial/check and GET /trial/gate can never drift
 // apart (previously the cache lived inside routes/voice.js only).
 //
+// Partial trial (2026-12-27): Roni (1), news (2) and info (5) are
+// open during the trial; songs (3) and podcasts (4) are
+// subscriber-only — a trial caller entering them is locked out
+// (allowed=false, locked=true) WITHOUT consuming trial time.
+// Exhaustion still wins: a caller with no trial left hears the
+// tasting-day message, not the locked message.
+//
 // Accounting rules:
 // - API extensions (Roni turns, songs/info turns via /trial/check):
 //   the caller reports the seconds since its previous turn
@@ -25,7 +32,7 @@
 
 const {
   getTrialConfig, emptyTrialRecord, normalizeTrialRecord, trialState,
-  turnDeltaSeconds
+  turnDeltaSeconds, isTrialLockedExt
 } = require("../utils/trial");
 const { subscriberExpiredReason } = require("../utils/subscribers");
 
@@ -189,7 +196,7 @@ function createTrialStore(deps = {}) {
     const exempt = config.exemptPhones.has(phone);
     if (!config.enabled || exempt) {
       return {
-        allowed: true, subscribed: false, exempt,
+        allowed: true, locked: false, subscribed: false, exempt,
         remainingSeconds: config.limitSeconds, usedSeconds: 0,
         warningDue: false, failOpen: false, record: null, state: null,
         subscriberExpiredReason: null
@@ -201,7 +208,7 @@ function createTrialStore(deps = {}) {
     const { record, loadFailed } = await loadTrialRecordInternal(phone);
     if (record.subscribed) {
       return {
-        allowed: true, subscribed: true, exempt: false,
+        allowed: true, locked: false, subscribed: true, exempt: false,
         remainingSeconds: config.limitSeconds - Math.min(record.usedSeconds, config.limitSeconds),
         usedSeconds: record.usedSeconds, warningDue: false,
         failOpen: loadFailed, record,
@@ -209,15 +216,22 @@ function createTrialStore(deps = {}) {
         subscriberExpiredReason: null
       };
     }
-    if (options.countElapsed !== false && elapsedSeconds > 0) {
+    if (options.countElapsed !== false && !isTrialLockedExt(options.ext) && elapsedSeconds > 0) {
       record.usedSeconds += elapsedSeconds;
       persistTrialRecord(phone, record);
     }
     const state = trialState(record, config);
+    // Locked (partial trial): songs (3) / podcasts (4) for a trial
+    // caller. Exhaustion wins over locked, so a caller with no trial
+    // left hears the tasting-day message. A locked caller consumes
+    // no trial time (elapsed was not added above).
+    const locked = isTrialLockedExt(options.ext) && !state.exhausted;
     return {
-      allowed: !state.exhausted, subscribed: false, exempt: false,
+      allowed: !state.exhausted && !locked, locked,
+      subscribed: false, exempt: false,
       remainingSeconds: state.remainingSeconds,
-      usedSeconds: state.usedSeconds, warningDue: state.warningDue,
+      usedSeconds: state.usedSeconds,
+      warningDue: locked ? false : state.warningDue,
       failOpen: loadFailed, record, state,
       subscriberExpiredReason: record.subscriberExpired
         ? record.subscriberExpiredReason

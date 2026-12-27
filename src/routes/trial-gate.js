@@ -18,6 +18,14 @@
 // the instructions again, 0 / timeout = goodbye. There is no payment
 // key: a blocked caller who wants to subscribe contacts the admin.
 //
+// Partial trial (2026-12-27): songs (3) and podcasts (4) are
+// subscriber-only during the trial. A trial caller entering them
+// hears the locked message instead of the tasting-day message
+// (trial minutes left, extension locked): 2 = hear it again,
+// 0 = back to the main menu. GET /trial/check reports this as
+// locked=true so the songs client (chaiim-boot) can play the same
+// message; exhaustion still wins over locked everywhere.
+//
 // Root gate (SHL=root): the root folder itself becomes an api
 // extension pointing here, so an expired caller hears the tasting-day
 // message IMMEDIATELY on entry, before any menu. Allowed callers do
@@ -44,7 +52,8 @@
 // data — phone + approval number only.
 
 const {
-  getTrialConfig, endMessage, paymentRepeatMessage, goodbyeMessage
+  getTrialConfig, endMessage, paymentRepeatMessage, goodbyeMessage,
+  lockedMessage
 } = require("../utils/trial");
 const { normalizeSubscriberPhone } = require("../utils/subscribers");
 
@@ -118,6 +127,14 @@ function createTrialGateHandler(deps) {
 
   const gateKeySeq = new Map(); // phone -> counter for fresh keypad vars
   const rootKeySeq = new Map(); // phone -> counter for fresh root-menu vars
+  // What the most recent keypad for this phone was: "end" (tasting-day
+  // message) or "locked" (subscriber-only message for songs/podcasts).
+  // Yemot sends EVERY read variable collected so far in the call, so
+  // the keypad kind cannot be told from the var name alone — the most
+  // recent issue wins. Missing entry (e.g. after a restart) falls
+  // back to "end": a locked-prompt keypress then hangs up instead of
+  // routing to the menu, never the other way round.
+  const gateKeyKind = new Map(); // phone -> "end" | "locked"
 
   // Root menu, served by the gate itself: play the Muse-voice menu
   // file (f-M1000, interruptible by keypress — proven shape, songs
@@ -150,6 +167,7 @@ function createTrialGateHandler(deps) {
       return res.json({
         ok: true, phone, ext: ext || null,
         allowed: result.allowed,
+        locked: Boolean(result.locked),
         subscribed: result.subscribed,
         exempt: result.exempt,
         remainingSeconds: result.remainingSeconds,
@@ -166,6 +184,7 @@ function createTrialGateHandler(deps) {
       const config = getTrialConfig();
       return res.json({
         ok: true, phone, ext: ext || null, allowed: true,
+        locked: false,
         subscribed: false, exempt: false,
         remainingSeconds: config.limitSeconds, usedSeconds: 0,
         limitSeconds: config.limitSeconds, priceNis: config.priceNis,
@@ -214,18 +233,31 @@ function createTrialGateHandler(deps) {
         }
       }
 
-      // Key press on the blocked prompt. Fresh var per round (gateKeyN),
-      // only the highest round is ever read. Cash only since 2026-12-27
-      // (card clearing removed): 2 = hear the instructions again, any
-      // other key (0 / timeout "end", or a stale 1) = polite goodbye.
+      // Key press on the blocked/locked prompt. Fresh var per round
+      // (gateKeyN), only the highest round is ever read. Cash only
+      // since 2026-12-27 (card clearing removed): on the tasting-day
+      // prompt, 2 = hear the instructions again, any other key
+      // (0 / timeout "end", or a stale 1) = polite goodbye. On the
+      // locked prompt (songs/podcasts, partial trial), 2 = hear it
+      // again, 0 = back to the main menu, anything else = goodbye.
+      // The prompt kind is the most recently issued keypad for this
+      // phone (gateKeyKind); a missing entry means "end".
       const round = Math.max(1, highestParamIndex(params, "gateKey"));
       const pressed = String(params[`gateKey${round}`] || "").trim();
       if (pressed) {
+        const kind = gateKeyKind.get(phone) || "end";
         if (pressed === "2") {
           const seq = (gateKeySeq.get(phone) || 0) + 1;
           gateKeySeq.set(phone, seq);
+          if (kind === "locked") {
+            gateKeyKind.set(phone, "locked");
+            return sendKeypad(res, lockedMessage(config, ext), `gateKey${seq}`, ["2", "0"], 20, "end");
+          }
+          gateKeyKind.set(phone, "end");
           return sendKeypad(res, paymentRepeatMessage(config), `gateKey${seq}`, isRoot ? ["2", "0", "7", "8"] : ["2", "0"], 20, "end");
         }
+        // Locked prompt: 0 returns to the main menu.
+        if (kind === "locked" && pressed === "0") return sendGoTo(res, "/");
         // Root safety valve: 7/8 (voicemail/answers) are never blocked.
         // Both are whitelist-only in Yemot, so a non-owner pressing
         // them is hung up by the whitelist exactly as from the native
@@ -256,8 +288,20 @@ function createTrialGateHandler(deps) {
         }
         return sendGoTo(res, menuFolder);
       }
+      // Partial trial: a trial caller entering songs (3) or podcasts
+      // (4) hears the locked message, not the tasting-day message —
+      // they still have trial minutes, those extensions are just
+      // subscriber-only. No playfile session opens, no time is
+      // consumed (the store already skipped the elapsed add).
+      if (result.locked) {
+        const seq = (gateKeySeq.get(phone) || 0) + 1;
+        gateKeySeq.set(phone, seq);
+        gateKeyKind.set(phone, "locked");
+        return sendKeypad(res, lockedMessage(config, ext), `gateKey${seq}`, ["2", "0"], 20, "end");
+      }
       const seq = (gateKeySeq.get(phone) || 0) + 1;
       gateKeySeq.set(phone, seq);
+      gateKeyKind.set(phone, "end");
       const endText = result.subscriberExpiredReason
         ? (() => {
             const { expiredEndMessage } = require("../utils/trial");

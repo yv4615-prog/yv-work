@@ -114,16 +114,70 @@ test("checkTrial: fresh caller allowed with full 10 minutes", async () => {
   assert.equal(r.usedSeconds, 0);
 });
 
-test("checkTrial: minutes accumulate across extensions (Roni -> songs)", async () => {
+test("checkTrial: minutes accumulate across extensions (Roni -> news)", async () => {
   const { store } = makeGate(fakeSupabase());
   let r = await store.checkTrial(TEST_PHONE, { elapsedSeconds: 240, ext: "1" });
   assert.equal(r.allowed, true);
   assert.equal(r.usedSeconds, 240);
-  r = await store.checkTrial(TEST_PHONE, { elapsedSeconds: 240, ext: "3" });
+  r = await store.checkTrial(TEST_PHONE, { elapsedSeconds: 240, ext: "2" });
   assert.equal(r.allowed, true);
   assert.equal(r.usedSeconds, 480);
-  r = await store.checkTrial(TEST_PHONE, { elapsedSeconds: 120, ext: "3" });
+  r = await store.checkTrial(TEST_PHONE, { elapsedSeconds: 120, ext: "2" });
   assert.equal(r.allowed, false);
+  assert.equal(r.usedSeconds, 600);
+  assert.equal(r.remainingSeconds, 0);
+});
+
+test("checkTrial: partial trial — songs/podcasts locked, no time consumed", async () => {
+  const { store } = makeGate(fakeSupabase());
+  // Fresh trial caller entering songs: locked, 0 seconds used.
+  let r = await store.checkTrial(TEST_PHONE, { elapsedSeconds: 120, ext: "3" });
+  assert.equal(r.allowed, false);
+  assert.equal(r.locked, true);
+  assert.equal(r.usedSeconds, 0);
+  assert.equal(r.remainingSeconds, 600);
+  // Same for podcasts, even with a turn delta attached.
+  r = await store.checkTrial(TEST_PHONE, { elapsedSeconds: 240, ext: "4" });
+  assert.equal(r.allowed, false);
+  assert.equal(r.locked, true);
+  assert.equal(r.usedSeconds, 0);
+  // The trial is still whole afterwards: Roni and news stay open.
+  r = await store.checkTrial(TEST_PHONE, { elapsedSeconds: 60, ext: "1" });
+  assert.equal(r.allowed, true);
+  assert.equal(r.locked, false);
+  assert.equal(r.usedSeconds, 60);
+  r = await store.checkTrial(TEST_PHONE, { elapsedSeconds: 0, ext: "2" });
+  assert.equal(r.allowed, true);
+  assert.equal(r.locked, false);
+  r = await store.checkTrial(TEST_PHONE, { elapsedSeconds: 0, ext: "5" });
+  assert.equal(r.allowed, true);
+  assert.equal(r.locked, false);
+});
+
+test("checkTrial: subscriber and exempt callers are never locked out", async () => {
+  const supabase = fakeSupabase();
+  const { store } = makeGate(supabase);
+  await supabase.addSubscriber(TEST_PHONE, { paymentStatus: "paid" });
+  for (const ext of ["3", "4"]) {
+    const r = await store.checkTrial(TEST_PHONE, { elapsedSeconds: 0, ext });
+    assert.equal(r.allowed, true, `subscriber ext ${ext} open`);
+    assert.equal(r.locked, false);
+  }
+  const config = getTrialConfig({ TRIAL_EXEMPT_PHONES: OTHER_PHONE });
+  const r = await store.checkTrial(OTHER_PHONE, { elapsedSeconds: 600, ext: "3", config });
+  assert.equal(r.allowed, true);
+  assert.equal(r.exempt, true);
+  assert.equal(r.locked, false);
+});
+
+test("checkTrial: exhaustion wins over locked (end message, not locked)", async () => {
+  const { store } = makeGate(fakeSupabase());
+  await store.checkTrial(TEST_PHONE, { elapsedSeconds: 240, ext: "1" });
+  await store.checkTrial(TEST_PHONE, { elapsedSeconds: 240, ext: "2" });
+  await store.checkTrial(TEST_PHONE, { elapsedSeconds: 120, ext: "1" });
+  const r = await store.checkTrial(TEST_PHONE, { elapsedSeconds: 0, ext: "3" });
+  assert.equal(r.allowed, false);
+  assert.equal(r.locked, false);
   assert.equal(r.usedSeconds, 600);
   assert.equal(r.remainingSeconds, 0);
 });
@@ -202,7 +256,7 @@ test("trial/check: no secret -> 403; bad phone -> 400", async () => {
   assert.equal(res.statusCode, 400);
 });
 
-test("trial/check: 0 minutes left -> blocked in every extension", async () => {
+test("trial/check: 0 minutes left -> blocked in every extension (end wins over locked)", async () => {
   const supabase = fakeSupabase();
   const { store, handler } = makeGate(supabase);
   await store.checkTrial(TEST_PHONE, { elapsedSeconds: 240 });
@@ -213,7 +267,28 @@ test("trial/check: 0 minutes left -> blocked in every extension", async () => {
     await handler.checkHandler(authedReq({ phone: TEST_PHONE, ext }), res);
     const body = JSON.parse(res.body);
     assert.equal(body.allowed, false, `ext ${ext} should be blocked`);
+    assert.equal(body.locked, false, `ext ${ext} exhausted, not locked`);
     assert.equal(body.usedSeconds, 600);
+  }
+});
+
+test("trial/check: trial caller is locked on songs/podcasts, open on Roni/news/info", async () => {
+  const { handler } = makeGate(fakeSupabase());
+  for (const ext of ["3", "4"]) {
+    const res = fakeRes();
+    await handler.checkHandler(authedReq({ phone: TEST_PHONE, ext }), res);
+    const body = JSON.parse(res.body);
+    assert.equal(body.allowed, false, `ext ${ext} locked`);
+    assert.equal(body.locked, true);
+    assert.equal(body.usedSeconds, 0);
+    assert.equal(body.remainingSeconds, 600);
+  }
+  for (const ext of ["1", "2", "5"]) {
+    const res = fakeRes();
+    await handler.checkHandler(authedReq({ phone: TEST_PHONE, ext }), res);
+    const body = JSON.parse(res.body);
+    assert.equal(body.allowed, true, `ext ${ext} open in trial`);
+    assert.equal(body.locked, false);
   }
 });
 
@@ -249,12 +324,57 @@ test("trial/gate: no secret -> 403; unknown ext -> hangup", async () => {
 
 test("trial/gate: allowed caller goes to the moved menu and opens a session", async () => {
   const { store, handler } = makeGate(fakeSupabase());
-  for (const [ext, menu] of [["2", "/2/0"], ["4", "/4/0"], ["5", "/5/0"]]) {
+  for (const [ext, menu] of [["2", "/2/0"], ["5", "/5/0"]]) {
     const res = fakeRes();
     await handler.gateHandler(authedReq({ ApiPhone: OTHER_PHONE, SHL: ext }), res);
     assert.equal(res.body, `go_to_folder=${menu}`);
   }
   assert.equal(store.hasPlayfileSession(OTHER_PHONE), true);
+});
+
+test("trial/gate: trial caller entering podcasts hears the locked message, no session", async () => {
+  const { store, handler } = makeGate(fakeSupabase());
+  const res = fakeRes();
+  await handler.gateHandler(authedReq({ ApiPhone: TEST_PHONE, SHL: "4" }), res);
+  assert.match(res.body, /^read=t-/);
+  assert.match(res.body, /gateKey1,,1,1,20,No,no,no,,2\.0,,Ok,end$/);
+  assert.match(res.body, /הפודקאסטים פתוחים למנויים בלבד/);
+  assert.match(res.body, /18 שקלים לחודש/);
+  assert.match(res.body, /לחזרה לתפריט הראשי הקישו 0/);
+  assert.doesNotMatch(res.body, /יום הטעימה/);
+  assert.doesNotMatch(res.body, /הקישו 1/);
+  assert.equal(store.hasPlayfileSession(TEST_PHONE), false);
+  // No trial time was consumed by the locked entry.
+  const r = await store.checkTrial(TEST_PHONE, { elapsedSeconds: 0, ext: "1" });
+  assert.equal(r.usedSeconds, 0);
+  assert.equal(r.allowed, true);
+});
+
+test("trial/gate: locked keys — 2 repeats the locked message, 0 goes to the main menu, 1 hangs up", async () => {
+  const { handler } = makeGate(fakeSupabase());
+  let res = fakeRes();
+  await handler.gateHandler(authedReq({ ApiPhone: TEST_PHONE, SHL: "4" }), res);
+  assert.match(res.body, /gateKey1,,1,1,20,No,no,no,,2\.0,,Ok,end$/);
+  res = fakeRes();
+  await handler.gateHandler(authedReq({ ApiPhone: TEST_PHONE, SHL: "4", gateKey1: "2" }), res);
+  assert.match(res.body, /gateKey2,,1,1,20,No,no,no,,2\.0,,Ok,end$/);
+  assert.match(res.body, /הפודקאסטים פתוחים למנויים בלבד/);
+  res = fakeRes();
+  await handler.gateHandler(authedReq({ ApiPhone: TEST_PHONE, SHL: "4", gateKey1: "0" }), res);
+  assert.equal(res.body, "go_to_folder=/");
+  res = fakeRes();
+  await handler.gateHandler(authedReq({ ApiPhone: TEST_PHONE, SHL: "4", gateKey1: "1" }), res);
+  assert.match(res.body, /go_to_folder=hangup/);
+  assert.match(res.body, /תודה שהתנסית/);
+});
+
+test("trial/gate: subscriber entering podcasts goes to the menu, never the locked message", async () => {
+  const supabase = fakeSupabase();
+  const { handler } = makeGate(supabase);
+  await supabase.addSubscriber(TEST_PHONE, { paymentStatus: "paid" });
+  const res = fakeRes();
+  await handler.gateHandler(authedReq({ ApiPhone: TEST_PHONE, SHL: "4" }), res);
+  assert.equal(res.body, "go_to_folder=/4/0");
 });
 
 test("trial/gate: blocked caller hears the end message with keys 2/0", async () => {

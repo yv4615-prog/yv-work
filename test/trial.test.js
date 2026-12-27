@@ -5,7 +5,8 @@ const assert = require("node:assert/strict");
 const {
   getTrialConfig, normalizeTrialRecord, trialState, turnDeltaSeconds,
   welcomeMessage, warningMessage, endMessage, paymentRepeatMessage,
-  subscriberExpiredNotice, expiredEndMessage
+  subscriberExpiredNotice, expiredEndMessage, isTrialLockedExt,
+  lockedMessage
 } = require("../src/utils/trial");
 const { createAudioService } = require("../src/services/media");
 const { sanitizeYemotText } = require("../src/utils/yemot-text");
@@ -126,6 +127,32 @@ test("lapsed subscriber hears why the subscription ended, and the right end mess
   assert.match(expiredEndMessage(config, "cancelled"), /המנוי בוטל/);
   assert.match(expiredEndMessage(config, "removed"), /המנוי הוסר/);
   assert.match(expiredEndMessage(config, "removed"), /לחידוש|לחדש את המנוי/);
+});
+
+test("partial trial: only songs (3) and podcasts (4) are locked in trial", () => {
+  assert.equal(isTrialLockedExt("3"), true);
+  assert.equal(isTrialLockedExt("4"), true);
+  for (const ext of ["1", "2", "5", "root", "", null, undefined, "5/6", "5/7", "0"]) {
+    assert.equal(isTrialLockedExt(ext), false, `ext ${ext} must be open`);
+  }
+});
+
+test("lockedMessage names the extension, price 18 cash, keys 2/0, no card key", () => {
+  const config = getTrialConfig({});
+  const songs = lockedMessage(config, "3");
+  assert.match(songs, /השירים פתוחים למנויים בלבד/);
+  assert.match(songs, /18 שקלים לחודש/);
+  assert.match(songs, /מזומן/);
+  assert.match(songs, /להאזנה חוזרת הקישו 2/);
+  assert.match(songs, /לחזרה לתפריט הראשי הקישו 0/);
+  assert.doesNotMatch(songs, /הקישו 1/);
+  assert.doesNotMatch(songs, /כרטיס אשראי/);
+  assert.doesNotMatch(songs, /יום הטעימה/);
+  const pods = lockedMessage(config, "4");
+  assert.match(pods, /הפודקאסטים פתוחים למנויים בלבד/);
+  assert.match(pods, /18 שקלים לחודש/);
+  const other = lockedMessage(config, "9");
+  assert.match(other, /השלוחה הזו פתוחה למנויים בלבד/);
 });
 
 test("voice: rate-limited caller who exhausted the trial still hears the payment message first", () => {
