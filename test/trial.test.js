@@ -69,17 +69,21 @@ test("turnDeltaSeconds caps long gaps and ignores negatives", () => {
   assert.equal(turnDeltaSeconds(null, 1000), 0);
 });
 
-test("messages mention minutes, price and key options", () => {
+test("messages mention minutes, price and key options (cash only, no card key)", () => {
   const config = getTrialConfig({});
   assert.match(welcomeMessage(config), /10 דקות ניסיון חינם/);
   assert.match(welcomeMessage(config), /15 שקלים/);
   assert.match(warningMessage(config), /2 דקות/);
-  assert.match(endMessage(config), /הניסיון החינם שלך הסתיים/);
+  assert.match(endMessage(config), /יום הטעימה/);
   assert.match(endMessage(config), /15 שקלים לחודש/);
-  assert.match(endMessage(config), /הקישו 1/);
+  assert.match(endMessage(config), /מזומן/);
+  assert.doesNotMatch(endMessage(config), /הקישו 1/);
+  assert.doesNotMatch(endMessage(config), /כרטיס אשראי/);
   assert.match(endMessage(config), /הקישו 2/);
   assert.match(endMessage(config), /הקישו 0/);
   assert.match(paymentRepeatMessage(config), /15 שקלים לחודש/);
+  assert.match(paymentRepeatMessage(config), /מזומן/);
+  assert.doesNotMatch(paymentRepeatMessage(config), /הקישו 1/);
 });
 
 function fakeRes() {
@@ -137,9 +141,9 @@ test("voice: rate-limited caller who exhausted the trial still hears the payment
     rateLimitAt);
   assert.ok(rateLimitMsgAt > rateLimitAt, "rate-limit return exists");
   // Between the rate-limit check and its message, an exhausted trial
-  // must return the payment keypad: a blocked caller re-entering
+  // must return the trial-end keypad: a blocked caller re-entering
   // fast (10 turns/minute) must never hear the rate-limit message
-  // instead of how to pay.
+  // instead of the trial-end message.
   const branch = src.slice(rateLimitAt, rateLimitMsgAt);
   assert.match(branch, /trialState\(/);
   assert.match(branch, /\.exhausted/);

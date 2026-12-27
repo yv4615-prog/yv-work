@@ -101,8 +101,8 @@ function createAudioService({ axios, ffmpeg, workDir, sanitizeYemotText, safeErr
   }
 
   // Transfer the caller to another extension with no announcement.
-  // Used for the trial-end "pay now" key (goes to the credit_card
-  // payment extension) and by the trial gate (allowed -> menu).
+  // Used by the trial gate (allowed -> menu) and the root menu digit
+  // routing. (Cash only since 2026-12-27: no payment transfer.)
   function sendYemotGoToFolder(res, folder) {
     const safe = /^\/[0-9]+(\/[0-9]+)?$/.test(String(folder || "")) ? String(folder) : "/";
     res.set("Content-Type", "text/plain; charset=utf-8");

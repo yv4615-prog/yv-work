@@ -11,10 +11,11 @@
 // while an answer is being generated or played, so a caller always hears
 // the current answer to the end before the trial-end message.
 
-const PAYMENT_FOLDER = "/5/9"; // credit_card keva extension (new sub-extension under 5)
-
+// Cash only (2026-12-27): card clearing was removed from the line at
+// the owner's request; a subscription is 15 NIS/month paid in cash to
+// the system admin (cash subscribers are managed in extension 8/4).
 const DEFAULT_PAYMENT_INSTRUCTIONS =
-  "התשלום הוא בכרטיס אשראי בהוראת קבע של 15 שקלים בכל חודש";
+  "התשלום הוא במזומן מול מנהל המערכת";
 
 function parsePositiveNumber(value, fallback) {
   const n = Number.parseFloat(String(value ?? "").trim());
@@ -127,10 +128,10 @@ function warningMessage(config) {
 function endMessage(config) {
   if (config.endMessage) return config.endMessage;
   return (
-    `הניסיון החינם שלך הסתיים, תודה שהתנסית במערכת. ` +
+    `יום הטעימה החינם הסתיים, תודה שהתנסית במערכת. ` +
     `כדי להמשיך להשתמש במערכת אפשר לעשות מנוי ב${config.priceNis} שקלים לחודש. ` +
     `${config.paymentInstructions}. ` +
-    `להרשמה ותשלום הקישו 1, להאזנה חוזרת להוראות התשלום הקישו 2, לסיום הקישו 0`
+    `להאזנה חוזרת הקישו 2, לסיום הקישו 0`
   );
 }
 
@@ -165,17 +166,17 @@ function expiredEndMessage(config, reason) {
         ? `המנוי הוסר. `
         : `תקופת המנוי הסתיימה. `;
   return (
-    `הניסיון החינם שלך הסתיים. ${why}` +
+    `יום הטעימה החינם הסתיים. ${why}` +
     `כדי להמשיך להשתמש במערכת אפשר לחדש את המנוי ב${config.priceNis} שקלים לחודש. ` +
     `${config.paymentInstructions}. ` +
-    `להרשמה ותשלום הקישו 1, להאזנה חוזרת להוראות התשלום הקישו 2, לסיום הקישו 0`
+    `להאזנה חוזרת הקישו 2, לסיום הקישו 0`
   );
 }
 
 function paymentRepeatMessage(config) {
   return (
     `המנוי הוא ${config.priceNis} שקלים לחודש. ${config.paymentInstructions}. ` +
-    `להרשמה ותשלום הקישו 1, לסיום הקישו 0`
+    `להאזנה חוזרת הקישו 2, לסיום הקישו 0`
   );
 }
 
@@ -185,7 +186,6 @@ function goodbyeMessage() {
 
 module.exports = {
   DEFAULT_PAYMENT_INSTRUCTIONS,
-  PAYMENT_FOLDER,
   getTrialConfig,
   emptyTrialRecord,
   normalizeTrialRecord,

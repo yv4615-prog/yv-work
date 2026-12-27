@@ -11,23 +11,22 @@
 // GET|POST /trial/gate — Yemot api format, webhook-secret protected.
 // Entry gate for the playfile extensions (news 2, podcasts 4, info 5),
 // whose menus moved one level down (2/0, 4/0, 5/0). Allowed callers
-// go straight to the menu; blocked callers hear the trial-end message
-// with a keypad: 1 = pay now (transfer to the credit_card extension),
-// 2 = hear the payment instructions again, 0 / timeout = goodbye.
-// (The 1=pay key is deliberate: no dialable payment path exists
-// otherwise — extension 8 is whitelist-only and every root digit is
-// taken — so a 1=repeat-only gate would strand blocked callers with
-// no way to subscribe.)
+// go straight to the menu; blocked callers hear the tasting-day
+// message (cash only since 2026-12-27: card clearing removed,
+// subscription is 15 NIS/month in cash via the system admin, cash
+// subscribers are managed in extension 8/4) with a keypad: 2 = hear
+// the instructions again, 0 / timeout = goodbye. There is no payment
+// key: a blocked caller who wants to subscribe contacts the admin.
 //
 // Root gate (SHL=root): the root folder itself becomes an api
-// extension pointing here, so an expired caller hears the payment
+// extension pointing here, so an expired caller hears the tasting-day
 // message IMMEDIATELY on entry, before any menu. Allowed callers do
 // NOT get go_to_folder=/ — root IS the api extension, so that would
 // re-enter the gate forever. Instead the gate serves the root menu
 // itself: it plays the Muse-voice menu file (f-M1000, same file the
 // native menu played) inside a digit read and routes the pressed
 // digit to /0-/9, exactly like the native menu did. Blocked callers
-// get the same payment keypad, plus a silent safety valve: 7/8 still
+// get the same trial-end keypad, plus a silent safety valve: 7/8 still
 // route to voicemail/answers (both whitelist-only in Yemot, so a
 // non-owner pressing them is hung up by the whitelist exactly as
 // from the native menu, while the owner always reaches them even if
@@ -45,8 +44,7 @@
 // data — phone + approval number only.
 
 const {
-  getTrialConfig, endMessage, paymentRepeatMessage, goodbyeMessage,
-  PAYMENT_FOLDER
+  getTrialConfig, endMessage, paymentRepeatMessage, goodbyeMessage
 } = require("../utils/trial");
 const { normalizeSubscriberPhone } = require("../utils/subscribers");
 
@@ -217,15 +215,16 @@ function createTrialGateHandler(deps) {
       }
 
       // Key press on the blocked prompt. Fresh var per round (gateKeyN),
-      // only the highest round is ever read.
+      // only the highest round is ever read. Cash only since 2026-12-27
+      // (card clearing removed): 2 = hear the instructions again, any
+      // other key (0 / timeout "end", or a stale 1) = polite goodbye.
       const round = Math.max(1, highestParamIndex(params, "gateKey"));
       const pressed = String(params[`gateKey${round}`] || "").trim();
       if (pressed) {
-        if (pressed === "1") return sendGoTo(res, PAYMENT_FOLDER);
         if (pressed === "2") {
           const seq = (gateKeySeq.get(phone) || 0) + 1;
           gateKeySeq.set(phone, seq);
-          return sendKeypad(res, paymentRepeatMessage(config), `gateKey${seq}`, isRoot ? ["1", "0", "7", "8"] : ["1", "0"], 20, "end");
+          return sendKeypad(res, paymentRepeatMessage(config), `gateKey${seq}`, isRoot ? ["2", "0", "7", "8"] : ["2", "0"], 20, "end");
         }
         // Root safety valve: 7/8 (voicemail/answers) are never blocked.
         // Both are whitelist-only in Yemot, so a non-owner pressing
@@ -265,7 +264,7 @@ function createTrialGateHandler(deps) {
             return expiredEndMessage(config, result.subscriberExpiredReason);
           })()
         : endMessage(config);
-      return sendKeypad(res, endText, `gateKey${seq}`, isRoot ? ["1", "2", "0", "7", "8"] : ["1", "2", "0"], 20, "end");
+      return sendKeypad(res, endText, `gateKey${seq}`, isRoot ? ["2", "0", "7", "8"] : ["2", "0"], 20, "end");
     } catch (err) {
       console.error("❌ [Trial gate]", err instanceof Error ? err.message.slice(0, 200) : "unknown error");
       // Fail open even on an unexpected error: a gate crash must not

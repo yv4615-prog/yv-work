@@ -7,7 +7,7 @@ const {
   getTrialConfig, trialState,
   welcomeMessage, warningMessage, endMessage,
   subscriberExpiredNotice, expiredEndMessage,
-  paymentRepeatMessage, goodbyeMessage, PAYMENT_FOLDER
+  paymentRepeatMessage, goodbyeMessage
 } = require("../utils/trial");
 
 // Returns the current hour in Israel time for context-aware greetings.
@@ -155,22 +155,21 @@ function createVoiceHandler(deps) {
       const trialConfig = getTrialConfig();
       const trialApplies = trialConfig.enabled && !isAdminUser && !trialConfig.exemptPhones.has(userPhone);
 
-      // Key press on the trial-end prompt: 1 = pay now (transfer to
-      // the credit_card payment extension), 2 = hear the payment
+      // Key press on the trial-end prompt: 2 = hear the payment
       // instructions again (keypad re-issued, fresh var), anything else
-      // (0 / timeout "end") = polite goodbye. Handled before rate
-      // limiting and recording logic.
+      // (0 / timeout "end", or a stale 1) = polite goodbye. Cash only
+      // since 2026-12-27 (card clearing removed): there is no payment
+      // key. Handled before rate limiting and recording logic.
       if (trialApplies) {
         const trialKeyParams = Object.keys(params)
           .filter((key) => /^trialKey\d+$/.test(key))
           .sort((a, b) => (parseInt(a.slice(8), 10) || 0) - (parseInt(b.slice(8), 10) || 0));
         if (trialKeyParams.length) {
           const pressed = String(params[trialKeyParams[trialKeyParams.length - 1]] || "").trim();
-          if (pressed === "1") return sendYemotGoToFolder(res, PAYMENT_FOLDER);
           if (pressed === "2") {
             const seq = (trialKeySeq.get(userPhone) || 0) + 1;
             trialKeySeq.set(userPhone, seq);
-            return sendYemotKeypadResponse(res, paymentRepeatMessage(trialConfig), `trialKey${seq}`, ["1", "0"], 20, "end");
+            return sendYemotKeypadResponse(res, paymentRepeatMessage(trialConfig), `trialKey${seq}`, ["2", "0"], 20, "end");
           }
           return sendYemotHangupResponse(res, goodbyeMessage());
         }
@@ -184,12 +183,12 @@ function createVoiceHandler(deps) {
         trialDeltaSeconds = trialStore.noteApiTurn(userPhone, callKey, reqStart);
       }
       if (!checkRateLimit(userPhone, isAdminUser)) {
-        // An expired caller must hear the payment message first, not
+        // An expired caller must hear the trial-end message first, not
         // the rate-limit message: a blocked caller re-entering fast
         // (redial, repeated entry) hits 10 turns/minute and would
-        // otherwise hear "חרגת ממספר הפניות המותר" instead of how
-        // to pay. The trial record is cached (60s), so this read is
-        // free on the turns that can actually be rate-limited.
+        // otherwise hear "חרגת ממספר הפניות המותר" instead of the
+        // trial-end message. The trial record is cached (60s), so this
+        // read is free on the turns that can actually be rate-limited.
         if (trialApplies) {
           const rateLimitedTrial = await loadTrialRecord(userPhone);
           if (rateLimitedTrial && trialState(rateLimitedTrial, trialConfig).exhausted) {
@@ -199,7 +198,7 @@ function createVoiceHandler(deps) {
             const endText = rateLimitedTrial.subscriberExpired
               ? expiredEndMessage(trialConfig, rateLimitedTrial.subscriberExpiredReason)
               : endMessage(trialConfig);
-            return sendYemotKeypadResponse(res, endText, `trialKey${seq}`, ["1", "2", "0"], 20, "end");
+            return sendYemotKeypadResponse(res, endText, `trialKey${seq}`, ["2", "0"], 20, "end");
           }
         }
         console.warn("⚠️ [RateLimit] חריגת קצב עבור [caller]");
@@ -309,7 +308,7 @@ function createVoiceHandler(deps) {
           const endText = trialRecord.subscriberExpired
             ? expiredEndMessage(trialConfig, trialRecord.subscriberExpiredReason)
             : endMessage(trialConfig);
-          return sendYemotKeypadResponse(res, endText, `trialKey${seq}`, ["1", "2", "0"], 20, "end");
+          return sendYemotKeypadResponse(res, endText, `trialKey${seq}`, ["2", "0"], 20, "end");
         }
       }
   

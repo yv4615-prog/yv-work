@@ -257,7 +257,7 @@ test("trial/gate: allowed caller goes to the moved menu and opens a session", as
   assert.equal(store.hasPlayfileSession(OTHER_PHONE), true);
 });
 
-test("trial/gate: blocked caller hears the end message with keys 1/2/0", async () => {
+test("trial/gate: blocked caller hears the end message with keys 2/0", async () => {
   const { store, handler } = makeGate(fakeSupabase());
   await store.checkTrial(TEST_PHONE, { elapsedSeconds: 240 });
   await store.checkTrial(TEST_PHONE, { elapsedSeconds: 240 });
@@ -265,21 +265,23 @@ test("trial/gate: blocked caller hears the end message with keys 1/2/0", async (
   const res = fakeRes();
   await handler.gateHandler(authedReq({ ApiPhone: TEST_PHONE, SHL: "2" }), res);
   assert.match(res.body, /^read=t-/);
-  assert.match(res.body, /gateKey1,,1,1,20,No,no,no,,1\.2\.0,,Ok,end$/);
-  assert.match(res.body, /הניסיון החינם שלך הסתיים/);
+  assert.match(res.body, /gateKey1,,1,1,20,No,no,no,,2\.0,,Ok,end$/);
+  assert.match(res.body, /יום הטעימה/);
 });
 
-test("trial/gate: key 1 pays (goes to /5/9), key 2 repeats, key 0 hangs up", async () => {
+test("trial/gate: key 1 hangs up (no payment key), key 2 repeats, key 0 hangs up", async () => {
   const { store, handler } = makeGate(fakeSupabase());
   await store.checkTrial(TEST_PHONE, { elapsedSeconds: 240 });
   await store.checkTrial(TEST_PHONE, { elapsedSeconds: 240 });
   await store.checkTrial(TEST_PHONE, { elapsedSeconds: 240 });
   let res = fakeRes();
   await handler.gateHandler(authedReq({ ApiPhone: TEST_PHONE, SHL: "2", gateKey1: "1" }), res);
-  assert.equal(res.body, "go_to_folder=/5/9");
+  assert.match(res.body, /go_to_folder=hangup/);
+  assert.match(res.body, /תודה שהתנסית/);
+  assert.doesNotMatch(res.body, /5\/9/);
   res = fakeRes();
   await handler.gateHandler(authedReq({ ApiPhone: TEST_PHONE, SHL: "2", gateKey1: "2" }), res);
-  assert.match(res.body, /gateKey1,,1,1,20,No,no,no,,1\.0,,Ok,end$/);
+  assert.match(res.body, /gateKey1,,1,1,20,No,no,no,,2\.0,,Ok,end$/);
   assert.match(res.body, /המנוי הוא 15 שקלים לחודש/);
   res = fakeRes();
   await handler.gateHandler(authedReq({ ApiPhone: TEST_PHONE, SHL: "2", gateKey1: "0" }), res);
@@ -439,30 +441,32 @@ test("trial/gate root: menu timeout replays once, then hangs up with goodbye", a
   assert.match(res.body, /תודה שהתנסית/);
 });
 
-test("trial/gate root: expired caller hears the payment keypad before any menu", async () => {
+test("trial/gate root: expired caller hears the tasting-day keypad before any menu", async () => {
   const { store, handler } = makeGate(fakeSupabase());
   await exhaustTrial(store);
   const res = fakeRes();
   await handler.gateHandler(authedReq({ ApiPhone: TEST_PHONE, SHL: "root" }), res);
   assert.match(res.body, /^read=t-/);
-  assert.match(res.body, /הניסיון החינם שלך הסתיים/);
-  assert.match(res.body, /gateKey1,,1,1,20,No,no,no,,1\.2\.0\.7\.8,,Ok,end$/);
+  assert.match(res.body, /יום הטעימה/);
+  assert.match(res.body, /gateKey1,,1,1,20,No,no,no,,2\.0\.7\.8,,Ok,end$/);
   assert.doesNotMatch(res.body, /M1000/);
   assert.doesNotMatch(res.body, /go_to_folder=\//);
 });
 
-test("trial/gate root: blocked keys 1=pay, 2=repeat, 7=voicemail, 8=answers, 0=hangup", async () => {
+test("trial/gate root: blocked keys 1=hangup, 2=repeat, 7=voicemail, 8=answers, 0=hangup", async () => {
   const { store, handler } = makeGate(fakeSupabase());
   await exhaustTrial(store);
   let res = fakeRes();
   await handler.gateHandler(authedReq({ ApiPhone: TEST_PHONE, SHL: "root" }), res);
-  assert.match(res.body, /gateKey1,,1,1,20,No,no,no,,1\.2\.0\.7\.8,,Ok,end$/);
+  assert.match(res.body, /gateKey1,,1,1,20,No,no,no,,2\.0\.7\.8,,Ok,end$/);
   res = fakeRes();
   await handler.gateHandler(authedReq({ ApiPhone: TEST_PHONE, SHL: "root", gateKey1: "1" }), res);
-  assert.equal(res.body, "go_to_folder=/5/9");
+  assert.match(res.body, /go_to_folder=hangup/);
+  assert.match(res.body, /תודה שהתנסית/);
+  assert.doesNotMatch(res.body, /5\/9/);
   res = fakeRes();
   await handler.gateHandler(authedReq({ ApiPhone: TEST_PHONE, SHL: "root", gateKey1: "2" }), res);
-  assert.match(res.body, /gateKey2,,1,1,20,No,no,no,,1\.0\.7\.8,,Ok,end$/);
+  assert.match(res.body, /gateKey2,,1,1,20,No,no,no,,2\.0\.7\.8,,Ok,end$/);
   assert.match(res.body, /המנוי הוא 15 שקלים לחודש/);
   res = fakeRes();
   await handler.gateHandler(authedReq({ ApiPhone: TEST_PHONE, SHL: "root", gateKey2: "7" }), res);
@@ -533,5 +537,5 @@ test("trial/gate root: lapsed subscriber with an exhausted trial hears the expir
   const res = fakeRes();
   await handler.gateHandler(authedReq({ ApiPhone: TEST_PHONE, SHL: "root" }), res);
   assert.match(res.body, /תקופת המנוי הסתיימה/);
-  assert.match(res.body, /gateKey1,,1,1,20,No,no,no,,1\.2\.0\.7\.8,,Ok,end$/);
+  assert.match(res.body, /gateKey1,,1,1,20,No,no,no,,2\.0\.7\.8,,Ok,end$/);
 });
