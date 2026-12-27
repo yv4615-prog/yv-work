@@ -197,10 +197,10 @@ test("subs-admin: invalid phone returns to a fresh menu without writing", async 
   assert.equal(await store.getSubscriber("123"), null);
 });
 
-test("subs-admin: menu 0 returns to extension 8", async () => {
+test("subs-admin: menu 0 returns to answers menu 9/3", async () => {
   const res = await call(makeHandler(makeStore()), { ApiPhone: ADMIN, subsKey1: "0" });
-  assert.match(res.body, /go_to_folder=\/8$/);
-  assert.doesNotMatch(res.body, /go_to_folder=\/8\/4/);
+  assert.match(res.body, /go_to_folder=\/9\/3$/);
+  assert.doesNotMatch(res.body, /go_to_folder=\/9\/3\/4/);
 });
 
 test("subs-admin: no Roni spoken trigger opens subscriber management", async () => {

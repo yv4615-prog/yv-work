@@ -144,17 +144,17 @@ function createSubsAdminHandler(deps) {
       if (!isAuthorized(req)) return res.status(403).type("text/plain").send("forbidden");
       const params = { ...(req.query || {}), ...(req.body || {}) };
       const caller = normalizePhone(params.ApiPhone || params.phone);
-      if (!caller) return sendTts(res, NO_PHONE_TEXT, "8");
+      if (!caller) return sendTts(res, NO_PHONE_TEXT, "9/3");
       if (!adminPhones.includes(caller)) return sendHangup(res, NOT_ADMIN_TEXT);
       if (typeof checkRateLimit === "function" && !checkRateLimit(caller, true)) {
-        return sendTts(res, RATE_TEXT, "8");
+        return sendTts(res, RATE_TEXT, "9/3");
       }
 
       const round = Math.max(1, highestParamIndex(params, "subsKey"));
       const menu = String(params[`subsKey${round}`] || "").trim();
 
       if (!menu) return menuRead(res, round);
-      if (menu === "0" || menu === "end") return sendTts(res, EXIT_TEXT, "8");
+      if (menu === "0" || menu === "end") return sendTts(res, EXIT_TEXT, "9/3");
       if (menu !== "1" && menu !== "2" && menu !== "3" && menu !== "4") {
         return menuRead(res, round + 1);
       }
@@ -229,7 +229,7 @@ function createSubsAdminHandler(deps) {
       // entered number from the request params.
       console.error("❌ [SubsAdmin]", err instanceof Error ? err.message.slice(0, 200) : "unknown error");
       try {
-        return sendTts(res, ERROR_TEXT, "8");
+        return sendTts(res, ERROR_TEXT, "9/3");
       } catch (_) {
         return res.status(500).type("text/plain").send("error");
       }
