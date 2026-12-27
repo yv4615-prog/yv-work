@@ -4,7 +4,7 @@
 //
 // One 10-minute trial per phone number, cumulative across Roni (1),
 // news (2), songs (3), podcasts (4) and info (5). One subscription
-// (15 NIS/month) opens everything; owner/admins and TRIAL_EXEMPT_PHONES
+// (18 NIS/month) opens everything; owner/admins and TRIAL_EXEMPT_PHONES
 // are exempt. This module is the single owner of trial records so the
 // Roni voice flow, GET /trial/check and GET /trial/gate can never drift
 // apart (previously the cache lived inside routes/voice.js only).

@@ -10,12 +10,12 @@ const {
 const { createAudioService } = require("../src/services/media");
 const { sanitizeYemotText } = require("../src/utils/yemot-text");
 
-test("trial config defaults: 10 minutes, warning at 2, 15 NIS", () => {
+test("trial config defaults: 10 minutes, warning at 2, 18 NIS", () => {
   const config = getTrialConfig({});
   assert.equal(config.enabled, true);
   assert.equal(config.limitSeconds, 600);
   assert.equal(config.warningSeconds, 120);
-  assert.equal(config.priceNis, 15);
+  assert.equal(config.priceNis, 18);
 });
 
 test("trial config is configurable via env", () => {
@@ -72,16 +72,16 @@ test("turnDeltaSeconds caps long gaps and ignores negatives", () => {
 test("messages mention minutes, price and key options (cash only, no card key)", () => {
   const config = getTrialConfig({});
   assert.match(welcomeMessage(config), /10 דקות ניסיון חינם/);
-  assert.match(welcomeMessage(config), /15 שקלים/);
+  assert.match(welcomeMessage(config), /18 שקלים/);
   assert.match(warningMessage(config), /2 דקות/);
   assert.match(endMessage(config), /יום הטעימה/);
-  assert.match(endMessage(config), /15 שקלים לחודש/);
+  assert.match(endMessage(config), /18 שקלים לחודש/);
   assert.match(endMessage(config), /מזומן/);
   assert.doesNotMatch(endMessage(config), /הקישו 1/);
   assert.doesNotMatch(endMessage(config), /כרטיס אשראי/);
   assert.match(endMessage(config), /הקישו 2/);
   assert.match(endMessage(config), /הקישו 0/);
-  assert.match(paymentRepeatMessage(config), /15 שקלים לחודש/);
+  assert.match(paymentRepeatMessage(config), /18 שקלים לחודש/);
   assert.match(paymentRepeatMessage(config), /מזומן/);
   assert.doesNotMatch(paymentRepeatMessage(config), /הקישו 1/);
 });
@@ -116,7 +116,7 @@ test("hangup response speaks then ends the call", () => {
 });
 
 test("lapsed subscriber hears why the subscription ended, and the right end message", () => {
-  const config = { priceNis: 15, minutes: 10, paymentInstructions: "פנו למנהל" };
+  const config = { priceNis: 18, minutes: 10, paymentInstructions: "פנו למנהל" };
   assert.match(subscriberExpiredNotice(config, "payment_failed"), /התשלום החודשי.*לא ירד/);
   assert.match(subscriberExpiredNotice(config, "expired"), /תקופת המנוי שלך הסתיימה/);
   assert.match(subscriberExpiredNotice(config, "removed"), /המנוי שלך הוסר/);

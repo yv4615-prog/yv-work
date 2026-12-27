@@ -282,7 +282,7 @@ test("trial/gate: key 1 hangs up (no payment key), key 2 repeats, key 0 hangs up
   res = fakeRes();
   await handler.gateHandler(authedReq({ ApiPhone: TEST_PHONE, SHL: "2", gateKey1: "2" }), res);
   assert.match(res.body, /gateKey1,,1,1,20,No,no,no,,2\.0,,Ok,end$/);
-  assert.match(res.body, /המנוי הוא 15 שקלים לחודש/);
+  assert.match(res.body, /המנוי הוא 18 שקלים לחודש/);
   res = fakeRes();
   await handler.gateHandler(authedReq({ ApiPhone: TEST_PHONE, SHL: "2", gateKey1: "0" }), res);
   assert.match(res.body, /go_to_folder=hangup/);
@@ -467,7 +467,7 @@ test("trial/gate root: blocked keys 1=hangup, 2=repeat, 7=voicemail, 8=answers, 
   res = fakeRes();
   await handler.gateHandler(authedReq({ ApiPhone: TEST_PHONE, SHL: "root", gateKey1: "2" }), res);
   assert.match(res.body, /gateKey2,,1,1,20,No,no,no,,2\.0\.7\.8,,Ok,end$/);
-  assert.match(res.body, /המנוי הוא 15 שקלים לחודש/);
+  assert.match(res.body, /המנוי הוא 18 שקלים לחודש/);
   res = fakeRes();
   await handler.gateHandler(authedReq({ ApiPhone: TEST_PHONE, SHL: "root", gateKey2: "7" }), res);
   assert.equal(res.body, "go_to_folder=/7");

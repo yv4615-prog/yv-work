@@ -3,7 +3,7 @@
 // Free-trial accounting for the WHOLE system (extensions 1-5):
 // Roni, news, songs, podcasts and info share ONE 10-minute trial per
 // caller number, cumulative across all of them. One subscription
-// (15 NIS/month) opens everything. See services/trial-store.js
+// (18 NIS/month) opens everything. See services/trial-store.js
 // (shared store) and routes/trial-gate.js (GET /trial/check,
 // GET /trial/gate) for the cross-extension wiring.
 //
@@ -12,7 +12,7 @@
 // the current answer to the end before the trial-end message.
 
 // Cash only (2026-12-27): card clearing was removed from the line at
-// the owner's request; a subscription is 15 NIS/month paid in cash to
+// the owner's request; a subscription is 18 NIS/month paid in cash to
 // the system admin (cash subscribers are managed in extension 8/4).
 const DEFAULT_PAYMENT_INSTRUCTIONS =
   "התשלום הוא במזומן מול מנהל המערכת";
@@ -28,7 +28,7 @@ function getTrialConfig(env = process.env) {
     parsePositiveNumber(env.TRIAL_WARNING_MINUTES, 2),
     minutes
   );
-  const priceNis = parsePositiveNumber(env.TRIAL_PRICE_NIS, 15);
+  const priceNis = parsePositiveNumber(env.TRIAL_PRICE_NIS, 18);
   return {
     enabled: String(env.TRIAL_ENABLED ?? "true").trim().toLowerCase() !== "false",
     minutes,

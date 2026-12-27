@@ -13,7 +13,7 @@
 // whose menus moved one level down (2/0, 4/0, 5/0). Allowed callers
 // go straight to the menu; blocked callers hear the tasting-day
 // message (cash only since 2026-12-27: card clearing removed,
-// subscription is 15 NIS/month in cash via the system admin, cash
+// subscription is 18 NIS/month in cash via the system admin, cash
 // subscribers are managed in extension 8/4) with a keypad: 2 = hear
 // the instructions again, 0 / timeout = goodbye. There is no payment
 // key: a blocked caller who wants to subscribe contacts the admin.

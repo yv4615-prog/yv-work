@@ -1,6 +1,6 @@
 "use strict";
 
-// Subscriber records for Roni (extension 1), 15 NIS/month plan.
+// Subscriber records for Roni (extension 1), 18 NIS/month plan.
 // A subscriber is exempt from the 10-minute free-trial limit: the trial
 // record's `subscribed` flag is set/cleared together with the subscriber
 // row (see services/supabase.js), and the call flow reads that flag —

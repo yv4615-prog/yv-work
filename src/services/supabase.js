@@ -831,7 +831,7 @@ async function saveTrialUsage(phone, record) {
   }
 }
 
-// ---------- מנויים (15 ש"ח/חודש, פטורים ממגבלת הניסיון) ----------
+// ---------- מנויים (18 ש"ח/חודש, פטורים ממגבלת הניסיון) ----------
 // Preferred store is a dedicated public.subscribers table (see
 // supabase/migrations/*_subscribers.sql). Until that migration is applied
 // in the hosted project, fall back to memory_facts rows with
