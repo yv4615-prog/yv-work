@@ -58,7 +58,10 @@ const {
 const { normalizeSubscriberPhone } = require("../utils/subscribers");
 
 // Where the gate sends an allowed caller: the menu that moved down.
-const GATE_MENU_FOLDERS = { 2: "/2/0", 4: "/4/0", 5: "/5/0" };
+// News (2) goes straight to the all-news playfile /2/0/1/1 (2026-12-29,
+// vm-45): pressing 2 enters the news directly, no menu in between.
+// # during playback goes back up to the /2/0/1 menu, * to the root.
+const GATE_MENU_FOLDERS = { 2: "/2/0/1/1", 4: "/4/0", 5: "/5/0" };
 
 // Root gate: SHL value the root api extension sends (api_add_0=SHL=root).
 const ROOT_GATE_SHL = "root";
@@ -89,7 +92,8 @@ function createTrialGateHandler(deps) {
   const clean = (text, max = 500) => sanitizeYemotText(text, max);
 
   function sendGoTo(res, folder) {
-    const safe = /^\/[0-9]+(\/[0-9]+)?$/.test(String(folder || ""))
+    // Folders are 1-4 numeric levels (e.g. /2, /2/0, /2/0/1/1).
+    const safe = /^\/[0-9]+(\/[0-9]+){0,3}$/.test(String(folder || ""))
       ? String(folder)
       : "/";
     res.set("Content-Type", "text/plain; charset=utf-8");

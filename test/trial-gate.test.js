@@ -330,7 +330,7 @@ test("trial/gate: allowed caller goes to the moved menu and opens a session", as
   // News (2) is open in the trial.
   let res = fakeRes();
   await handler.gateHandler(authedReq({ ApiPhone: OTHER_PHONE, SHL: "2" }), res);
-  assert.equal(res.body, "go_to_folder=/2/0");
+  assert.equal(res.body, "go_to_folder=/2/0/1/1");
   assert.equal(store.hasPlayfileSession(OTHER_PHONE), true);
   // Info (5) is subscriber-only in the trial: a subscriber reaches /5/0.
   await supabase.addSubscriber(TEST_PHONE, { paymentStatus: "paid" });
