@@ -19,7 +19,7 @@ function makeStore(rows = []) {
   return {
     calls: [],
     addSubscriber: async (phone, opts) => {
-      const row = { phone, status: "active", addedAt: "2026-12-26T00:00:00.000Z", startsAt: "2026-12-26T00:00:00.000Z", expiresAt: "2027-01-26T00:00:00.000Z", paymentStatus: "manual", updatedAt: "2026-12-26T00:00:00.000Z", notes: opts?.notes || "", source: opts?.source || "" };
+      const row = { phone, status: "active", addedAt: "2026-12-26T00:00:00.000Z", startsAt: "2026-12-26T00:00:00.000Z", expiresAt: opts?.expiresAt || "2027-01-26T00:00:00.000Z", paymentStatus: "manual", updatedAt: "2026-12-26T00:00:00.000Z", notes: opts?.notes || "", source: opts?.source || "" };
       map.set(phone, row);
       return row;
     },
@@ -113,8 +113,10 @@ test("subs-admin: full add flow speaks the number only to confirm, last-4 on suc
   const phone = await call(handler, params);
   const phoneRead = parseRead(phone.body);
   assert.equal(phoneRead.varName, "subsPhone1");
-  assert.match(phoneRead.rest, /Digits/);
-  assert.match(phone.body, /10,9,20/);
+  // vm-92 part 1: no Yemot-side readback — play_ok_mode No, so the
+  // number is spoken exactly once, in the server confirm prompt.
+  assert.match(phoneRead.rest, /10,9,20,No/);
+  assert.doesNotMatch(phoneRead.rest, /Digits/);
   params[phoneRead.varName] = TARGET;
 
   const confirm = await call(handler, params);
@@ -123,15 +125,28 @@ test("subs-admin: full add flow speaks the number only to confirm, last-4 on suc
   assert.match(confirmRead.text, /0 5 0 1 2 3 4 5 6 7/);
   params[confirmRead.varName] = "1";
 
+  // vm-92 part 2: after the single confirmation, the duration menu.
+  const duration = await call(handler, params);
+  const durationRead = parseRead(duration.body);
+  assert.equal(durationRead.varName, "subsDuration1");
+  assert.match(durationRead.text, /ליום הקישו אחת/);
+  assert.match(durationRead.text, /לשנה הקישו ארבע/);
+  assert.match(durationRead.text, /לתאריך מותאם הקישו חמש/);
+  assert.match(durationRead.rest, /1\.2\.3\.4\.5\.0/);
+  params[durationRead.varName] = "3"; // one month
+
   const done = await call(handler, params);
   const nextMenu = parseRead(done.body);
   assert.equal(nextMenu.varName, "subsKey2");
-  assert.match(nextMenu.text, /נוסף כמנוי פעיל לחודש/);
-  assert.match(nextMenu.text, /26 בינואר 2027/);
+  assert.match(nextMenu.text, /נוסף כמנוי פעיל עד/);
   assert.match(nextMenu.text, /4 5 6 7/);
   assert.doesNotMatch(nextMenu.text, /0501234567/);
   assert.doesNotMatch(nextMenu.text, /0 5 0 1 2 3 4 5 6 7/);
-  assert.equal((await store.getSubscriber(TARGET)).status, "active");
+  const row = await store.getSubscriber(TARGET);
+  assert.equal(row.status, "active");
+  // A month from now (the handler computes the expiry from real now).
+  const days = (new Date(row.expiresAt).getTime() - Date.now()) / 86400000;
+  assert.ok(days > 27 && days < 32, `month expiry ~30d out, got ${days}d`);
 
   // Stale round-1 values must not leak into the next action: a status
   // check in round 2 asks for a NEW number (subsPhone2), it does not
@@ -140,6 +155,87 @@ test("subs-admin: full add flow speaks the number only to confirm, last-4 on suc
   const statusPhone = await call(handler, params);
   const statusRead = parseRead(statusPhone.body);
   assert.equal(statusRead.varName, "subsPhone2");
+});
+
+// Drive the add flow to the duration step; the caller then sets
+// subsDuration1 (and subsDate1 for key 5) and calls the handler.
+async function addToDuration(store, handler, params) {
+  const menu = await call(handler, params);
+  params[parseRead(menu.body).varName] = "1";
+  const phone = await call(handler, params);
+  params[parseRead(phone.body).varName] = TARGET;
+  const confirm = await call(handler, params);
+  params[parseRead(confirm.body).varName] = "1";
+  const duration = await call(handler, params);
+  const durationRead = parseRead(duration.body);
+  assert.equal(durationRead.varName, "subsDuration1");
+  return params;
+}
+
+test("subs-admin: duration day/week/year set the right expiry", async () => {
+  const cases = [
+    ["1", 0.5, 1.5],   // one day
+    ["2", 6.5, 7.5],   // one week
+    ["4", 360, 370]    // one year
+  ];
+  for (const [key, minDays, maxDays] of cases) {
+    const store = makeStore();
+    const handler = makeHandler(store);
+    const params = { ApiPhone: ADMIN };
+    await addToDuration(store, handler, params);
+    params.subsDuration1 = key;
+    const done = await call(handler, params);
+    assert.match(done.body, /נוסף כמנוי פעיל עד/);
+    const row = await store.getSubscriber(TARGET);
+    const days = (new Date(row.expiresAt).getTime() - Date.now()) / 86400000;
+    assert.ok(days > minDays && days < maxDays, `key ${key}: expiry ${days}d out`);
+  }
+});
+
+test("subs-admin: duration custom date in 8 digits sets that end date", async () => {
+  const store = makeStore();
+  const handler = makeHandler(store);
+  const params = { ApiPhone: ADMIN };
+  await addToDuration(store, handler, params);
+  params.subsDuration1 = "5";
+  const date = await call(handler, params);
+  const dateRead = parseRead(date.body);
+  assert.equal(dateRead.varName, "subsDate1");
+  assert.match(dateRead.text, /שמונה ספרות/);
+  assert.match(dateRead.rest, /8,8,20,No/);
+  params[dateRead.varName] = "31012027";
+  const done = await call(handler, params);
+  assert.match(done.body, /נוסף כמנוי פעיל עד 31 בינואר 2027/);
+  const row = await store.getSubscriber(TARGET);
+  assert.equal(row.expiresAt, "2027-01-31T21:59:59.000Z");
+});
+
+test("subs-admin: custom date that is invalid or past goes back to the menu", async () => {
+  for (const bad of ["32012027", "31132027", "01012020", "12345"]) {
+    const store = makeStore();
+    const handler = makeHandler(store);
+    const params = { ApiPhone: ADMIN };
+    await addToDuration(store, handler, params);
+    params.subsDuration1 = "5";
+    const date = await call(handler, params);
+    params[parseRead(date.body).varName] = bad;
+    const done = await call(handler, params);
+    assert.match(done.body, /אינו תקין/);
+    assert.equal(await store.getSubscriber(TARGET), null);
+  }
+});
+
+test("subs-admin: duration 0 cancels and writes nothing", async () => {
+  const store = makeStore();
+  const handler = makeHandler(store);
+  const params = { ApiPhone: ADMIN };
+  await addToDuration(store, handler, params);
+  params.subsDuration1 = "0";
+  const done = await call(handler, params);
+  const nextMenu = parseRead(done.body);
+  assert.equal(nextMenu.varName, "subsKey2");
+  assert.match(nextMenu.text, /בוטלה/);
+  assert.equal(await store.getSubscriber(TARGET), null);
 });
 
 test("subs-admin: cancel at confirm writes nothing", async () => {

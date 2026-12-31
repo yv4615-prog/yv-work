@@ -31,7 +31,7 @@
 // status messages speak only the last four digits, like the voice
 // admin subscriber commands.
 
-const { normalizeSubscriberPhone, maskPhoneForSpeech, formatExpiryHebrew, isSubscriberActive } = require("../utils/subscribers");
+const { normalizeSubscriberPhone, maskPhoneForSpeech, formatExpiryHebrew, isSubscriberActive, addDuration, parseCustomExpiryDate } = require("../utils/subscribers");
 const { getTrialConfig, normalizeTrialRecord, trialState } = require("../utils/trial");
 
 const MENU_TEXT =
@@ -41,6 +41,12 @@ const PHONE_TEXT =
   "הקישו את מספר הטלפון של המנוי, עשר ספרות, וסולמית בסיום.";
 const INVALID_PHONE_TEXT =
   "המספר שהוקש אינו תקין. נסו שוב.";
+const DURATION_TEXT =
+  "בחרו את משך המנוי. ליום הקישו אחת. לשבוע הקישו שתיים. לחודש הקישו שלוש. לשנה הקישו ארבע. לתאריך מותאם הקישו חמש. לביטול הקישו אפס.";
+const CUSTOM_DATE_TEXT =
+  "הקישו את תאריך הסיום בשמונה ספרות, יום חודש שנה. לדוגמה, 31012027 לסוף ינואר 2027.";
+const INVALID_DATE_TEXT =
+  "התאריך שהוקש אינו תקין. הקישו תאריך עתידי בשמונה ספרות.";
 const CANCELLED_TEXT = "הפעולה בוטלה.";
 const ERROR_TEXT = "אירעה שגיאה, נסו שוב.";
 const EXIT_TEXT = "יוצא מניהול מנויים, חוזר לתשובות מחיים.";
@@ -121,13 +127,30 @@ function createSubsAdminHandler(deps) {
 
   // Proven 9-10 digit phone shape from the songs share flow (music.js):
   // Yemot read params are max,min (not min,max); digits_allowed must
-  // stay EMPTY for a multi-digit entry, play_ok_mode=Digits.
+  // stay EMPTY for a multi-digit entry.
+  //
+  // play_ok_mode is No (vm-92): Yemot must NOT read the number back
+  // digit-by-digit after it is typed — that was the second, Yemot-side
+  // confirmation. The server-side confirm prompt (confirmText) speaks
+  // the number once, and that is the only confirmation.
   function sendPhoneRead(res, text, varName) {
     const safeVar = /^[A-Za-z][A-Za-z0-9_]*$/.test(String(varName || "")) ? String(varName) : "phone1";
     res.set("Content-Type", "text/plain; charset=utf-8");
     return res.send(
       "read=t-" + clean(text) + "=" +
-      [safeVar, "", "10", "9", "20", "Digits", "yes", "no", "", "", "", "Ok", "0"].join(",")
+      [safeVar, "", "10", "9", "20", "No", "yes", "no", "", "", "", "Ok", "0"].join(",")
+    );
+  }
+
+  // 8-digit custom end date (DDMMYYYY), same shape as the phone read,
+  // play_ok_mode No: the success message speaks the parsed date, so a
+  // typo is heard right after the add.
+  function sendDateRead(res, text, varName) {
+    const safeVar = /^[A-Za-z][A-Za-z0-9_]*$/.test(String(varName || "")) ? String(varName) : "date1";
+    res.set("Content-Type", "text/plain; charset=utf-8");
+    return res.send(
+      "read=t-" + clean(text) + "=" +
+      [safeVar, "", "8", "8", "20", "No", "yes", "no", "", "", "", "Ok", "0"].join(",")
     );
   }
 
@@ -180,9 +203,39 @@ function createSubsAdminHandler(deps) {
         if (existing && isSubscriberActive(existing)) {
           return menuRead(res, round + 1, `המספר שמסתיים בספרות ${last4} כבר מנוי פעיל${expiryText(existing)}.`);
         }
-        const row = await supabase.addSubscriber(phone, { notes: "", source: "phone-admin" });
+        // Duration (vm-92): after the number is confirmed once, ask
+        // how long the subscription lasts before writing anything.
+        // 1 = day, 2 = week, 3 = month, 4 = year, 5 = custom end date
+        // in 8 digits (DDMMYYYY), 0 = cancel.
+        const duration = String(params[`subsDuration${round}`] || "").trim();
+        if (!duration) {
+          return sendKeypad(res, DURATION_TEXT, `subsDuration${round}`, ["1", "2", "3", "4", "5", "0"]);
+        }
+        if (duration === "0" || duration === "end") {
+          return menuRead(res, round + 1, CANCELLED_TEXT);
+        }
+        const unitByKey = { "1": "day", "2": "week", "3": "month", "4": "year" };
+        let expiresAt = null;
+        if (unitByKey[duration]) {
+          expiresAt = addDuration(new Date().toISOString(), unitByKey[duration]);
+        } else if (duration === "5") {
+          const dateRaw = params[`subsDate${round}`];
+          if (dateRaw === undefined || String(dateRaw).trim() === "") {
+            return sendDateRead(res, CUSTOM_DATE_TEXT, `subsDate${round}`);
+          }
+          if (String(dateRaw).trim() === "end") {
+            return menuRead(res, round + 1, CANCELLED_TEXT);
+          }
+          expiresAt = parseCustomExpiryDate(dateRaw);
+          if (!expiresAt) {
+            return menuRead(res, round + 1, INVALID_DATE_TEXT);
+          }
+        } else {
+          return menuRead(res, round + 1, INVALID_DATE_TEXT);
+        }
+        const row = await supabase.addSubscriber(phone, { notes: "", source: "phone-admin", expiresAt });
         if (!row) return menuRead(res, round + 1, ERROR_TEXT);
-        return menuRead(res, round + 1, `המספר שמסתיים בספרות ${last4} נוסף כמנוי פעיל לחודש${expiryText(row)}.`);
+        return menuRead(res, round + 1, `המספר שמסתיים בספרות ${last4} נוסף כמנוי פעיל${expiryText(row)}.`);
       }
       if (menu === "2") {
         const removed = await supabase.removeSubscriber(phone);
@@ -239,4 +292,4 @@ function createSubsAdminHandler(deps) {
   return handler;
 }
 
-module.exports = { createSubsAdminHandler, MENU_TEXT, PHONE_TEXT, spacedDigits, confirmText };
+module.exports = { createSubsAdminHandler, MENU_TEXT, PHONE_TEXT, DURATION_TEXT, CUSTOM_DATE_TEXT, INVALID_DATE_TEXT, spacedDigits, confirmText };

@@ -34,16 +34,16 @@ function isValidSubscriberPhone(value) {
   return normalizeSubscriberPhone(value).length > 0;
 }
 
-// One calendar month later, same day-of-month, clamped to the end of
+// N calendar months later, same day-of-month, clamped to the end of
 // the target month (31 Jan -> 28 Feb, 31 Mar -> 30 Apr). UTC math so
 // the result does not depend on the server timezone.
-function addOneMonth(iso, fromIso = iso) {
+function addMonths(iso, months, fromIso = iso) {
   const from = new Date(fromIso);
   if (Number.isNaN(from.getTime())) return null;
   const year = from.getUTCFullYear();
   const month = from.getUTCMonth();
   const day = from.getUTCDate();
-  const targetMonth = month + 1;
+  const targetMonth = month + months;
   const targetYear = year + Math.floor(targetMonth / 12);
   const targetMonthIndex = ((targetMonth % 12) + 12) % 12;
   const daysInTarget = new Date(Date.UTC(targetYear, targetMonthIndex + 1, 0)).getUTCDate();
@@ -53,6 +53,82 @@ function addOneMonth(iso, fromIso = iso) {
     from.getUTCHours(), from.getUTCMinutes(), from.getUTCSeconds(), from.getUTCMilliseconds()
   ));
   return out.toISOString();
+}
+
+// One calendar month later, same day-of-month, clamped to the end of
+// the target month (31 Jan -> 28 Feb, 31 Mar -> 30 Apr). UTC math so
+// the result does not depend on the server timezone.
+function addOneMonth(iso, fromIso = iso) {
+  return addMonths(iso, 1, fromIso);
+}
+
+function addOneYear(iso, fromIso = iso) {
+  return addMonths(iso, 12, fromIso);
+}
+
+// A whole number of days later, same time of day (UTC).
+function addDays(iso, days, fromIso = iso) {
+  const from = new Date(fromIso);
+  if (Number.isNaN(from.getTime())) return null;
+  return new Date(from.getTime() + days * 24 * 3600 * 1000).toISOString();
+}
+
+// Subscription duration (vm-92): "day" | "week" | "month" | "year".
+// Returns the expiry ISO, or null for an unknown unit.
+function addDuration(iso, unit, fromIso = iso) {
+  if (unit === "day") return addDays(iso, 1, fromIso);
+  if (unit === "week") return addDays(iso, 7, fromIso);
+  if (unit === "month") return addOneMonth(iso, fromIso);
+  if (unit === "year") return addOneYear(iso, fromIso);
+  return null;
+}
+
+// Today (Israel time) as a {year, month, day} tuple, for comparing a
+// custom end date the owner typed.
+function todayIsraelParts(nowIso = new Date().toISOString()) {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Jerusalem", day: "numeric", month: "numeric", year: "numeric"
+  }).formatToParts(new Date(nowIso));
+  const get = (type) => Number(parts.find((p) => p.type === type)?.value || 0);
+  return { year: get("year"), month: get("month"), day: get("day") };
+}
+
+// Israel's UTC offset in hours at a given instant (2 in winter,
+// 3 in summer). Noon UTC is safely past the 02:00 local DST switch,
+// so the offset read there is the offset for that whole day.
+function israelUtcOffsetHours(date) {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Jerusalem", hour: "numeric", hour12: false
+  }).formatToParts(date);
+  const hour = Number(parts.find((p) => p.type === "hour")?.value || 0);
+  return (hour - date.getUTCHours() + 24) % 24;
+}
+
+// Parse a custom end date the owner typed as 8 digits DDMMYYYY
+// (vm-92, key 5). Returns the expiry ISO — 23:59:59 Israel time on
+// the chosen day, so the subscription stays valid through that whole
+// day AND formatExpiryHebrew speaks the chosen date (a midnight-UTC
+// expiry would display as the next day) — or null when the value is
+// not 8 digits, not a real calendar date, or before today.
+function parseCustomExpiryDate(digits, nowIso = new Date().toISOString()) {
+  const clean = String(digits || "").replace(/\D/g, "");
+  if (!/^\d{8}$/.test(clean)) return null;
+  const day = Number(clean.slice(0, 2));
+  const month = Number(clean.slice(2, 4));
+  const year = Number(clean.slice(4, 8));
+  if (year < 2026 || year > 2100 || month < 1 || month > 12 || day < 1) return null;
+  const probe = new Date(Date.UTC(year, month - 1, day));
+  if (probe.getUTCFullYear() !== year || probe.getUTCMonth() !== month - 1 || probe.getUTCDate() !== day) {
+    return null; // e.g. 31 February — not a real date.
+  }
+  const today = todayIsraelParts(nowIso);
+  if (year < today.year
+    || (year === today.year && month < today.month)
+    || (year === today.year && month === today.month && day < today.day)) {
+    return null; // past date.
+  }
+  const offset = israelUtcOffsetHours(new Date(Date.UTC(year, month - 1, day, 12, 0, 0)));
+  return new Date(Date.UTC(year, month - 1, day, 23 - offset, 59, 59)).toISOString();
 }
 
 const HEBREW_MONTHS = [
@@ -150,6 +226,10 @@ module.exports = {
   normalizeSubscriberRecord,
   maskPhoneForSpeech,
   addOneMonth,
+  addOneYear,
+  addDays,
+  addDuration,
+  parseCustomExpiryDate,
   formatExpiryHebrew,
   normalizePaymentStatus,
   subscriberExpiredReason,

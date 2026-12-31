@@ -8,6 +8,10 @@ const {
   normalizeSubscriberRecord,
   maskPhoneForSpeech,
   addOneMonth,
+  addOneYear,
+  addDays,
+  addDuration,
+  parseCustomExpiryDate,
   formatExpiryHebrew,
   isSubscriberActive,
   subscriberExpiredReason
@@ -110,6 +114,36 @@ test("subscriber expiry: one calendar month from the add date", () => {
   assert.equal(addOneMonth("2026-03-31T10:00:00.000Z"), "2026-04-30T10:00:00.000Z");
   assert.equal(addOneMonth("2026-12-31T10:00:00.000Z"), "2027-01-31T10:00:00.000Z");
   assert.equal(formatExpiryHebrew("2027-01-26T00:00:00.000Z"), "26 בינואר 2027");
+});
+
+test("subscriber duration (vm-92): day, week, month, year from the add date", () => {
+  const now = "2026-12-31T10:00:00.000Z";
+  assert.equal(addDuration(now, "day"), "2027-01-01T10:00:00.000Z");
+  assert.equal(addDuration(now, "week"), "2027-01-07T10:00:00.000Z");
+  assert.equal(addDuration(now, "month"), "2027-01-31T10:00:00.000Z");
+  assert.equal(addDuration(now, "year"), "2027-12-31T10:00:00.000Z");
+  assert.equal(addOneYear("2024-02-29T10:00:00.000Z"), "2025-02-28T10:00:00.000Z");
+  assert.equal(addDays(now, 3), "2027-01-03T10:00:00.000Z");
+  assert.equal(addDuration(now, "decade"), null);
+});
+
+test("subscriber custom end date (vm-92): 8 digits DDMMYYYY, valid and future only", () => {
+  const now = "2026-12-31T10:00:00.000Z"; // 31 Dec 2026, Israel time
+  // Expiry is 23:59:59 Israel time on the chosen day, so the
+  // subscription stays valid through that day and the Hebrew date
+  // spoken back is the chosen date (winter offset +2, summer +3).
+  assert.equal(parseCustomExpiryDate("31012027", now), "2027-01-31T21:59:59.000Z");
+  assert.equal(formatExpiryHebrew(parseCustomExpiryDate("31012027", now)), "31 בינואר 2027");
+  assert.equal(parseCustomExpiryDate("01012027", now), "2027-01-01T21:59:59.000Z");
+  assert.equal(parseCustomExpiryDate("31122026", now), "2026-12-31T21:59:59.000Z");
+  assert.equal(parseCustomExpiryDate("31072027", now), "2027-07-31T20:59:59.000Z");
+  assert.equal(formatExpiryHebrew(parseCustomExpiryDate("31072027", now)), "31 ביולי 2027");
+  assert.equal(parseCustomExpiryDate("32012027", now), null); // day 32
+  assert.equal(parseCustomExpiryDate("31022027", now), null); // 31 February
+  assert.equal(parseCustomExpiryDate("31132027", now), null); // month 13
+  assert.equal(parseCustomExpiryDate("30122026", now), null); // past date
+  assert.equal(parseCustomExpiryDate("12345", now), null); // not 8 digits
+  assert.equal(parseCustomExpiryDate("", now), null);
 });
 
 test("subscriber validity: month end, failed payment and cancellation all lapse it", () => {

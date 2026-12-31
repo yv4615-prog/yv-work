@@ -921,7 +921,7 @@ async function saveSubscriber(record) {
   return record;
 }
 
-async function addSubscriber(phone, { notes = "", source = "", paymentStatus = "manual" } = {}) {
+async function addSubscriber(phone, { notes = "", source = "", paymentStatus = "manual", expiresAt = null } = {}) {
   const digits = normalizeSubscriberPhone(phone);
   if (!ENABLED || !digits) return null;
   const nowIso = new Date().toISOString();
@@ -929,12 +929,17 @@ async function addSubscriber(phone, { notes = "", source = "", paymentStatus = "
   // Idempotent: an already-valid subscriber keeps its current month.
   // Renewal is a separate action (renewSubscriber, phone key 4).
   if (existing && isSubscriberActive(existing, nowIso)) return existing;
+  // A caller (phone-admin duration, vm-92) may pass an explicit expiry;
+  // it must be a valid future date, otherwise the one-month default.
+  const wanted = expiresAt ? new Date(expiresAt) : null;
+  const explicitExpiry = wanted && !Number.isNaN(wanted.getTime()) && wanted.getTime() > Date.now()
+    ? wanted.toISOString() : null;
   const record = {
     phone: digits,
     status: "active",
     addedAt: existing?.addedAt || nowIso,
     startsAt: nowIso,
-    expiresAt: addOneMonth(nowIso),
+    expiresAt: explicitExpiry || addOneMonth(nowIso),
     paymentStatus: normalizePaymentStatus(paymentStatus),
     lastPaymentAt: existing?.lastPaymentAt || null,
     lastPaymentFailureAt: null,
