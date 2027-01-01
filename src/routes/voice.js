@@ -1209,6 +1209,11 @@ function createVoiceHandler(deps) {
   
       let finalAnswerText = "";
       let usedModelName = "unknown";
+      // Transfer decided by Gemini from context (transfer_to_extension
+      // tool): the extension to move the caller to, or null. Set inside
+      // the interaction loop; acted on just before TTS, after history
+      // and conversation logging, so the turn is still recorded.
+      const transferRequest = { extension: null };
       let systemInstruction = prompts.getSystemInstruction(
         userSession.language,
         userSession.persona,
@@ -1527,6 +1532,19 @@ function createVoiceHandler(deps) {
                   });
                   toolCallsExecuted++;
                   if (!result.ok) actionFailed = true;
+                  // Transfer: Gemini decided from context the caller wants
+                  // to move to the news (2) or to download a song (3).
+                  // Stop here — no further model turn; the short
+                  // confirmation is spoken together with the transfer below.
+                  if (result.ok && result.transfer?.extension) {
+                    transferRequest.extension = result.transfer.extension;
+                    finalAnswerText = result.transfer.extension === "2"
+                      ? "מעביר אותך לחדשות"
+                      : "מעביר אותך לשירים";
+                    usedModelName = `gemini (${model}, transfer to ${result.transfer.extension})`;
+                    console.log(`➡️ [Transfer] מעביר לשלוחה ${result.transfer.extension} | סיבה: ${call.args?.reason || ""}`);
+                    return true;
+                  }
                 }
                 if (remainingMs() < 1200) break;
                 input = functionResults;
@@ -1860,6 +1878,14 @@ function createVoiceHandler(deps) {
         transcript_chars: transcribedText.length, detected_language: userSession.language || "unknown",
         model: usedModelName, answer_chars: finalAnswerText.length
       });
+      // Transfer decided by Gemini from context: speak the short
+      // confirmation and move the caller to the extension in the same
+      // Yemot response (id_list_message + go_to_folder). History and
+      // conversation logging above already ran, so the turn is recorded.
+      if (transferRequest.extension) {
+        console.log(`➡️ [Transfer] מעביר לשלוחה ${transferRequest.extension} עם אישור קולי`);
+        return sendYemotTtsResponse(res, finalAnswerText, transferRequest.extension);
+      }
       const ttsStartedAt = Date.now();
       const ttsSuccess = await generateAndUploadGoogleTts(finalAnswerText, token, callerAudioId, audioTargetFolder, userSession.language === "en" ? "en" : "he", trace);
       recordPhase("tts_total", ttsStartedAt, ttsSuccess ? "ok" : "fallback", {

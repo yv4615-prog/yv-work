@@ -15,6 +15,27 @@ const TOOL_DECLARATIONS = [
     }
   },
   {
+    name: "transfer_to_extension",
+    description: "Move the caller to another extension of this phone line when they want to go there: extension 2 for the news, extension 3 only when they want to download or get a song (an action, for example 'download a song for me'). Decide from the conversation context, not from fixed words. Do NOT use this tool when the caller only asks about the new songs ('what are the new songs', 'bring me the new songs') — that is a question: use get_new_songs and answer it yourself. If it is unclear whether they want a download action or are only asking, do not transfer — answer instead.",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        extension: { type: "STRING", enum: ["2", "3"], description: "2 for the news, 3 for downloading or getting a song." },
+        reason: { type: "STRING", description: "One short phrase why the caller wants to move, in their own words." }
+      },
+      required: ["extension"]
+    }
+  },
+  {
+    name: "get_new_songs",
+    description: "Get the newest songs recently added to the line's song library (title and channel). Use when the caller asks what the new songs are, what is new in songs, or wants to hear the latest songs. Answer with the song names yourself — do NOT transfer the caller. Never invent song titles; use only the returned list, and say so honestly if the list is empty or unavailable.",
+    parameters: {
+      type: "OBJECT",
+      properties: { count: { type: "NUMBER", description: "How many recent songs to return, 1 to 8. Default 5." } },
+      required: []
+    }
+  },
+  {
     name: "remember_user_info",
     description: "Save a fact only when the user explicitly asks you to remember or save it for future conversations.",
     parameters: {
@@ -95,8 +116,45 @@ function hasExplicitIntent(toolName, utterance) {
   return false;
 }
 
-function createActionExecutor({ searchWeb, supabase }) {
+function createActionExecutor({ searchWeb, supabase, fetchNewSongsLibrary }) {
   if (!supabase) throw new TypeError("Supabase service is required");
+
+  // New-songs list: parsed library.txt, cached briefly (the library is
+  // global; the per-caller privacy filter runs on every call below).
+  // fetchNewSongsLibrary is injected by server.js (Yemot DownloadFile of
+  // ivr2:3/library.txt); tests inject a stub. No network here otherwise.
+  const NEW_SONGS_CACHE_MS = 5 * 60 * 1000;
+  let newSongsCache = { at: 0, songs: null };
+  async function loadNewSongs() {
+    const now = Date.now();
+    if (newSongsCache.songs && now - newSongsCache.at < NEW_SONGS_CACHE_MS) return newSongsCache.songs;
+    if (typeof fetchNewSongsLibrary !== "function") return null;
+    let raw = null;
+    try { raw = await fetchNewSongsLibrary(); } catch (_) { return null; }
+    if (!raw || typeof raw !== "string") return null;
+    let parsed = null;
+    try { parsed = JSON.parse(raw); } catch (_) { return null; }
+    const entries = Array.isArray(parsed?.library) ? parsed.library : [];
+    const songs = entries
+      .filter((s) => s && typeof s.title === "string" && s.title.trim())
+      .map((s) => ({
+        title: String(s.title).slice(0, 200),
+        channel: String(s.channel || "").slice(0, 120),
+        addedAt: String(s.addedAt || s.uploadedAt || ""),
+        approvedFor: Array.isArray(s.approvedFor) ? s.approvedFor.map(String) : []
+      }))
+      .sort((a, b) => (Date.parse(b.addedAt) || 0) - (Date.parse(a.addedAt) || 0));
+    newSongsCache = { at: now, songs };
+    return songs;
+  }
+  // Same phone under a different prefix (0 / 972 / +972): compare the
+  // last 9 digits, the subscriber number, instead of the raw string.
+  function samePhone(a, b) {
+    const da = String(a || "").replace(/\D/g, "");
+    const db = String(b || "").replace(/\D/g, "");
+    if (da.length < 9 || db.length < 9) return da === db && da.length > 0;
+    return da.slice(-9) === db.slice(-9);
+  }
 
   async function execute(name, args = {}, context = {}) {
     const phone = String(context.phone || "");
@@ -113,6 +171,28 @@ function createActionExecutor({ searchWeb, supabase }) {
     }
     if (["get_user_memory", "list_user_tasks"].includes(name) && !hasExplicitIntent(name, utterance)) {
       return { ok: false, error: "explicit_user_intent_required" };
+    }
+
+    // Transfer and new-songs reads carry no utterance-phrase gate: the
+    // transfer decision is Gemini's from the conversation context (not a
+    // fixed phrase list), and moving the caller between extensions of
+    // their own call is navigation, not a write. The sharp
+    // download-action-vs-question distinction lives in the tool
+    // descriptions and the system prompt. get_new_songs is read-only.
+    if (name === "transfer_to_extension") {
+      const extension = String(args.extension || "").trim();
+      if (extension !== "2" && extension !== "3") return { ok: false, error: "invalid_transfer_target" };
+      return { ok: true, transfer: { extension } };
+    }
+    if (name === "get_new_songs") {
+      const all = await loadNewSongs();
+      if (!all) return { ok: false, error: "new_songs_unavailable" };
+      const count = Math.max(1, Math.min(8, Number(args.count) || 5));
+      const visible = all
+        .filter((s) => !s.approvedFor.length || s.approvedFor.some((p) => samePhone(p, phone)))
+        .slice(0, count)
+        .map(({ title, channel, addedAt }) => ({ title, singer: channel, addedAt }));
+      return { ok: true, songs: visible };
     }
 
     try {

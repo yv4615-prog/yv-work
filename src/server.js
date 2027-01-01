@@ -322,7 +322,26 @@ const contextService = createContextService({
   fastModel: GEMINI_FAST_MODEL
 });
 const { searchWithTavily } = contextService;
-const actionExecutor = createActionExecutor({ supabase, searchWeb: searchWithTavily });
+// New-songs list for Roni: the song library index (ivr2:3/library.txt)
+// holds titles + addedAt; /music/library does not return titles.
+// Same DownloadFile pattern voice.js uses for recordings.
+const fetchNewSongsLibrary = async () => {
+  const token = String(process.env.YM_API_TOKEN || "").trim();
+  if (!token) return null;
+  try {
+    const res = await axios.get("https://www.call2all.co.il/ym/api/DownloadFile", {
+      params: { token, path: "ivr2:/3/library.txt" },
+      responseType: "arraybuffer", timeout: 8000,
+      maxContentLength: 5 * 1024 * 1024, maxBodyLength: 5 * 1024 * 1024
+    });
+    if (!res.data || res.data.length === 0) return null;
+    return Buffer.from(res.data).toString("utf-8");
+  } catch (err) {
+    console.warn("[New Songs] library.txt download failed:", err?.response?.status || err?.code || err?.message);
+    return null;
+  }
+};
+const actionExecutor = createActionExecutor({ supabase, searchWeb: searchWithTavily, fetchNewSongsLibrary });
 
 const assistantTools = createAssistantTools({
   axios, config, supabase, safeErrorMeta, normalizeText, normalizePhone,
