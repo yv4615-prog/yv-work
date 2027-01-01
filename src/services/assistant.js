@@ -235,6 +235,18 @@ function createAssistantTools(deps) {
     ];
     const explicit = explicitPhrases.find((phrase) => fuzzyIncludes(norm, normalizeText(phrase)));
     if (explicit) return { reason: "explicit_online_request", trigger: explicit };
+    // בקשת חיפוש "ערומה" — רק כשהבקשה כולה היא "תחפש לי" (בלי נושא נוסף).
+    // "חפש לי שיר" הוא בקשת שיר, לא חיפוש אינטרנט — לכן לא מספיק שהביטוי
+    // מופיע בתוך משפט ארוך יותר. הנושא יילקח מההודעה הקודמת (voice.js).
+    const barePhrases = ["תחפש לי", "חפש לי", "תחפש", "חפש"];
+    const normWords = norm.split(" ").filter(Boolean);
+    const bare = barePhrases.find((phrase) => {
+      const phraseWords = normalizeText(phrase).split(" ").filter(Boolean);
+      if (normWords.length !== phraseWords.length) return false;
+      const close = (a, b) => a === b || (Math.min(a.length, b.length) >= 4 && levenshtein(a, b) <= 1);
+      return phraseWords.every((w, i) => close(normWords[i], w));
+    });
+    if (bare) return { reason: "bare_search_request", trigger: bare };
     return null;
   }
   function fuzzyIncludes(norm, phrase) {

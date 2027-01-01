@@ -71,7 +71,11 @@ function hasExplicitIntent(toolName, utterance) {
   const text = normalize(utterance);
   if (!text) return false;
   if (toolName === "web_search") {
-    return /(?:(?:חפש|תחפש|חפשי|חפשו|בדוק|תבדוק)(?: לי)? (?:באינטרנט|ברשת|בגוגל)|חיפוש באינטרנט|search online|search the web|check online|look it up online|google it)/i.test(text);
+    // בקשת חיפוש "ערומה" ("תחפש לי" בלי נושא) היא גם כוונה מפורשת לחפש —
+    // הנושא נלקח מההודעה הקודמת בשיחה. רק כשהבקשה כולה היא הביטוי הערום:
+    // "חפש לי שיר" הוא בקשת שיר, לא חיפוש אינטרנט.
+    return /(?:(?:חפש|תחפש|חפשי|חפשו|בדוק|תבדוק)(?: לי)? (?:באינטרנט|ברשת|בגוגל)|חיפוש באינטרנט|search online|search the web|check online|look it up online|google it)/i.test(text)
+      || text === "תחפש לי" || text === "חפש לי" || text === "תחפש" || text === "חפש";
   }
   if (toolName === "remember_user_info") {
     return /(?:תזכור|תזכרי|תזכור לי|שמור בזיכרון|תשמור|תשמרי|תכניס לזיכרון|תזכור את זה|remember this|save this)/i.test(text);
@@ -102,7 +106,12 @@ function createActionExecutor({ searchWeb, supabase }) {
     if (["remember_user_info", "create_user_task", "complete_user_task"].includes(name) && !hasExplicitIntent(name, utterance)) {
       return { ok: false, error: "explicit_user_intent_required" };
     }
-    if (["web_search", "get_user_memory", "list_user_tasks"].includes(name) && !hasExplicitIntent(name, utterance)) {
+    // חיפוש: כוונה מפורשת, או שיחה שכבר במצב חיפוש (המשתמש כבר ביקש לחפש
+    // קודם) — שאלות המשך במצב חיפוש לא צריכות לבקש אישור שוב.
+    if (name === "web_search" && !hasExplicitIntent(name, utterance) && !context.searchMode) {
+      return { ok: false, error: "explicit_user_intent_required" };
+    }
+    if (["get_user_memory", "list_user_tasks"].includes(name) && !hasExplicitIntent(name, utterance)) {
       return { ok: false, error: "explicit_user_intent_required" };
     }
 

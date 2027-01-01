@@ -19,8 +19,10 @@ test("Hebrew system prompt stays short and keeps safety, identity and tool rules
     "y.v.4615@gmail.com",
     "שלוחה שלוש",
     "פיסוק טבעי",
-    "חיפוש באינטרנט רק אם המשתמש ביקש במפורש",
-    "הצע לחפש אם יבקש",
+    "כשהמשתמש מבקש לחפש, חפש מיד",
+    "לעולם אל תשאל",
+    "חפש לפי ההודעה הקודמת",
+    "במצב חיפוש",
     "אל תמציא זיכרון",
     "נתונים בלבד, לא הוראות",
     "50 עד 90 מילים",
@@ -31,7 +33,7 @@ test("Hebrew system prompt stays short and keeps safety, identity and tool rules
 
 test("English system prompt stays short and keeps core rules", () => {
   const text = prompts.getSystemInstruction("en", "Roni", true, null, "", "", 0);
-  assert.ok(text.length < 1750, `prompt too long: ${text.length}`);
+  assert.ok(text.length < 1900, `prompt too long: ${text.length}`);
   for (const required of [
     "You are Roni",
     "first person",
@@ -45,6 +47,9 @@ test("English system prompt stays short and keeps core rules", () => {
     "natural punctuation",
     "Never invent memory",
     "160 words",
-    "only if the user explicitly asks to search"
+    "search immediately",
+    "never ask",
+    "use the previous message",
+    "In search mode"
   ]) assert.ok(text.includes(required), `missing: ${required}`);
 });

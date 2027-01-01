@@ -10,6 +10,31 @@ test("Action Mode exposes only the fixed allow-list", () => {
   ]);
 });
 
+test("web_search accepts a bare search request without a topic", () => {
+  assert.equal(hasExplicitIntent("web_search", "תחפש לי"), true);
+  assert.equal(hasExplicitIntent("web_search", "חפש לי"), true);
+  assert.equal(hasExplicitIntent("web_search", "תחפש"), true);
+  assert.equal(hasExplicitIntent("web_search", "תחפש לי באינטרנט"), true);
+  assert.equal(hasExplicitIntent("web_search", "תחפש באינטרנט את המחיר"), true);
+  // A bare request with an object is not a bare request: "find me a song"
+  // is a song request, and "search for me the price" without "online" is not
+  // an explicit online request.
+  assert.equal(hasExplicitIntent("web_search", "חפש לי שיר"), false);
+  assert.equal(hasExplicitIntent("web_search", "תחפש לי את המחיר של הדלק"), false);
+  assert.equal(hasExplicitIntent("web_search", "חפש את המפתח שלי"), false);
+  assert.equal(hasExplicitIntent("web_search", "מה השעה עכשיו"), false);
+});
+
+test("executor allows web_search in search mode without a fresh explicit phrase", async () => {
+  const calls = [];
+  const executor = createActionExecutor({ searchWeb: async (q) => { calls.push(q); return [{ title: "t", url: "u", content: "c" }]; }, supabase: {} });
+  const blocked = await executor.execute("web_search", { query: "מחיר הדלק" }, { phone: "972500000000", userText: "ומה עם סולר" });
+  assert.deepEqual(blocked, { ok: false, error: "explicit_user_intent_required" });
+  const allowed = await executor.execute("web_search", { query: "מחיר הדלק" }, { phone: "972500000000", userText: "ומה עם סולר", searchMode: true });
+  assert.equal(allowed.ok, true);
+  assert.deepEqual(calls, ["מחיר הדלק"]);
+});
+
 test("write tools require explicit intent in the original utterance", () => {
   assert.equal(hasExplicitIntent("remember_user_info", "תזכור שאני אוהב תשובות קצרות"), true);
   assert.equal(hasExplicitIntent("remember_user_info", "אני אוהב תשובות קצרות"), false);
