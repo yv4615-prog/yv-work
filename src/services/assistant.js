@@ -249,6 +249,31 @@ function createAssistantTools(deps) {
     if (bare) return { reason: "bare_search_request", trigger: bare };
     return null;
   }
+  // מקש 0 / "אפס" — יציאה לתפריט הראשי. זה מקש ניווט, לא תוכן: נבדק ב-voice.js
+  // לפני כל עיבוד דיבור/חיפוש, מכל מקום בשיחה. רק כשהבקשה כולה היא היציאה,
+  // או ביטוי יציאה מפורש — "אפס מעלות" הוא לא יציאה, ו"תחזור על התשובה"
+  // היא חזרה, לא יציאה. "אפס" נאמר בקול; Deepgram עם smart_format עלול
+  // לתעתק אותו כספרה "0", לכן שני הכתיבים נתמכים.
+  function detectExitToMainMenu(norm) {
+    const normWords = norm.split(" ").filter(Boolean);
+    const close = (a, b) => a === b || (Math.min(a.length, b.length) >= 4 && levenshtein(a, b) <= 1);
+    const barePhrases = ["אפס", "0", "צא", "יציאה", "להתראות"];
+    const bare = barePhrases.find((phrase) => {
+      const phraseWords = normalizeText(phrase).split(" ").filter(Boolean);
+      if (normWords.length !== phraseWords.length) return false;
+      return phraseWords.every((w, i) => close(normWords[i], w));
+    });
+    if (bare) return { reason: "bare_exit_request", trigger: bare };
+    const explicitPhrases = [
+      "חזרה לתפריט הראשי", "חזור לתפריט הראשי", "חזרה לתפריט", "חזור לתפריט",
+      "תפריט ראשי", "לצאת לתפריט", "צא לתפריט הראשי", "צא לתפריט",
+      "סיים את השיחה", "סיים שיחה", "תסיים את השיחה", "לסיים את השיחה",
+      "צא מהשיחה", "יציאה מהשיחה", "יציאה לתפריט", "חזרה לתפריט הראשית"
+    ];
+    const explicit = explicitPhrases.find((phrase) => fuzzyIncludes(norm, normalizeText(phrase)));
+    if (explicit) return { reason: "explicit_exit_request", trigger: explicit };
+    return null;
+  }
   function fuzzyIncludes(norm, phrase) {
     if (norm.includes(phrase)) return true;  const words = norm.split(" ").filter(Boolean);
     const target = phrase.split(" ").filter(Boolean);
@@ -680,6 +705,7 @@ function createAssistantTools(deps) {
     isAdminLocked,
     registerAdminFail,
     detectSearchIntent,
+    detectExitToMainMenu,
     fuzzyIncludes,
     getWeatherText,
     callPracticeTutor,

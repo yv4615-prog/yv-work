@@ -53,7 +53,7 @@ function createVoiceHandler(deps) {
   } = audioService;
   const {
     recentErrors, spokenToDigits, isAdminLocked, registerAdminFail, detectSearchIntent,
-    fuzzyIncludes, getWeatherText, callPracticeTutor, buildPracticeInstruction, summarizeProgress,
+    detectExitToMainMenu, fuzzyIncludes, getWeatherText, callPracticeTutor, buildPracticeInstruction, summarizeProgress,
     respondWithSpeech, containsAnyPhrase, spokenTimeNow, spokenDateNow, spokenWeekdayNow,
     buildGreeting, emergencyReply, CONSENT_QUESTION, consentPending, ADMIN_HELP_TEXT, handleAdminCommand,
     ADMIN_KEYTERMS, adminFails, PRACTICE_WEAKNESS_ADVICE, ENGLISH_LESSONS
@@ -658,6 +658,17 @@ function createVoiceHandler(deps) {
         return sendYemotTtsResponse(res, emergency, targetReturnFolder);
       }
   
+      // מקש 0 / "אפס" — חזרה לתפריט הראשי מכל מקום בשיחה. נבדק לפני כל
+      // עיבוד דיבור/חיפוש: זה מקש ניווט, לא תוכן. הסשן נסגר נקי — אין שיחה
+      // תלויה, וההיסטוריה עד התור הקודם כבר נשמרה בבקשות הקודמות.
+      const exitRequest = detectExitToMainMenu(normalizedTranscription);
+      if (exitRequest) {
+        console.log(`🚪 [Exit] יציאה לתפריט הראשי | סיבה: ${exitRequest.reason} | טריגר: ${exitRequest.trigger}`);
+        conversationHistory.delete(userPhone);
+        consentPending.delete(userPhone);
+        return sendYemotGoToFolder(res, "/");
+      }
+
       // Clock questions are answered locally, before consent/practice/model:
       // they store nothing and must never fail on a model key or quota.
       const localClock = detectLocalClockQuestion(normalizedTranscription);
